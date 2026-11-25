@@ -72,24 +72,30 @@ def test_observability_filter_dependency_signatures_and_pagination() -> None:
         "min_tool_calls",
         "max_tool_calls",
     )
+    filter_signature = inspect.signature(observability_filters._observability_filter_params)
+    tail_signature = inspect.signature(observability_filters._observability_list_tail_params)
     base_signature = inspect.signature(observability_filters.observability_trajectory_params)
     list_signature = inspect.signature(observability_filters.observability_trajectory_list_params)
 
-    assert tuple(base_signature.parameters) == filter_names + ("newest_first",)
-    assert tuple(list_signature.parameters) == filter_names + (
-        "limit",
-        "offset",
-        "newest_first",
+    assert tuple(filter_signature.parameters) == filter_names
+    assert tuple(base_signature.parameters) == ("filters", "newest_first")
+    assert tuple(list_signature.parameters) == ("filters", "tail")
+    assert (
+        base_signature.parameters["filters"].default.dependency
+        is observability_filters._observability_filter_params
     )
-    for signature in (base_signature, list_signature):
-        assert signature.parameters["status"].default.default is None
-        assert signature.parameters["model"].default.alias == "model"
-    assert "limit" not in base_signature.parameters
-    assert "offset" not in base_signature.parameters
-    assert list_signature.parameters["limit"].default.default == 100
-    assert list_signature.parameters["limit"].default.metadata[0].ge == 0
-    assert list_signature.parameters["offset"].default.default == 0
-    assert list_signature.parameters["offset"].default.metadata[0].ge == 0
+    assert (
+        list_signature.parameters["filters"].default.dependency
+        is observability_filters._observability_filter_params
+    )
+    assert filter_signature.parameters["status"].default.default is None
+    assert filter_signature.parameters["model"].default.alias == "model"
+    assert "limit" not in filter_signature.parameters
+    assert "offset" not in filter_signature.parameters
+    assert tail_signature.parameters["limit"].default.default == 100
+    assert tail_signature.parameters["limit"].default.metadata[0].ge == 0
+    assert tail_signature.parameters["offset"].default.default == 0
+    assert tail_signature.parameters["offset"].default.metadata[0].ge == 0
 
     multi_value_filters = {
         "branch_role": None,
@@ -99,12 +105,13 @@ def test_observability_filter_dependency_signatures_and_pagination() -> None:
         "tool": None,
         "model": ["model-a", "model-b"],
     }
-    base = observability_filters.observability_trajectory_params(**multi_value_filters)
+    base = observability_filters.observability_trajectory_params(
+        filters=observability_filters._observability_filter_params(**multi_value_filters),
+        newest_first=True,
+    )
     listed = observability_filters.observability_trajectory_list_params(
-        **multi_value_filters,
-        limit=7,
-        offset=3,
-        newest_first=False,
+        filters=observability_filters._observability_filter_params(**multi_value_filters),
+        tail=(7, 3, False),
     )
 
     assert base.limit is None

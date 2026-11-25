@@ -5,10 +5,7 @@ from typing import Any
 from fastapi import HTTPException
 
 from focus_agent.core.repo_call import has_repo_method
-from focus_agent.transport.stream_events import (
-    sanitize_completed_visible_text,
-    sanitize_stream_visible_text,
-)
+from focus_agent.transport.stream_events import sanitize_completed_visible_text
 
 _TOOL_RESULT_FALLBACK_VISIBLE_PREFIX = "我先根据已拿到的工具结果给出一个保守整理："
 
@@ -48,10 +45,6 @@ def _tool_result_is_error(item: dict[str, Any]) -> bool:
 
 def _is_tool_result_fallback_visible_delta(delta: str) -> bool:
     return delta.lstrip().startswith(_TOOL_RESULT_FALLBACK_VISIBLE_PREFIX)
-
-
-def _should_hide_completed_visible_text(text: str) -> bool:
-    return not sanitize_stream_visible_text(text)
 
 
 def _safe_completed_visible_text(text: str) -> str:
@@ -124,7 +117,6 @@ __all__ = [
     "_json_safe",
     "_run_record_payload",
     "_safe_completed_visible_text",
-    "_should_hide_completed_visible_text",
     "_source_node",
     "_tool_result_is_error",
 ]

@@ -645,3 +645,142 @@ def test_postgres_put_enqueues_harness_run_with_stable_idempotency_key():
     assert args[5] != args[0]
     assert "idempotency_key" in normalized_sql
     assert args[-1] == args[0]
+
+
+def test_recovery_validates_branch_meta_and_coerces_request_context():
+    from focus_agent.core.branching import BranchMeta, BranchRole
+
+    harness = _Harness()
+    chat = _RecoveryChat()
+    runtime = _runtime(harness)
+    record = _create(
+        runtime,
+        "thread-child",
+        user_id="user-1",
+        kwargs={
+            "input": {"messages": [{"content": ["hello", {"text": "world"}]}]},
+            "context": {
+                "user_id": "user-1",
+                "root_thread_id": "root-1",
+                "skill_hints": ["china-stock-analysis", "review"],
+                "unknown_legacy_key": "ignored",
+            },
+            "branch_meta": {
+                "branch_id": "branch-1",
+                "root_thread_id": "root-1",
+                "parent_thread_id": "root-1",
+                "return_thread_id": "root-1",
+                "branch_name": "Deep Dive",
+                "branch_role": "deep_dive",
+            },
+        },
+    )
+
+    execute_harness_run_job(runtime=runtime, chat=chat, payload={"run_id": record.run_id})
+
+    _, kwargs = harness.calls[0]
+    assert kwargs["context"].skill_hints == ("china-stock-analysis", "review")
+    assert isinstance(chat.recorded[0]["branch_meta"], BranchMeta)
+    assert chat.recorded[0]["branch_meta"].branch_id == "branch-1"
+    assert chat.recorded[0]["branch_meta"].branch_role is BranchRole.DEEP_DIVE
+    assert chat.recommendation_calls[0]["message"] == "hello world"
+
+
+def test_recovery_coerces_invalid_branch_meta_dict_to_none():
+    harness = _Harness()
+    chat = _RecoveryChat()
+    runtime = _runtime(harness)
+    record = _create(
+        runtime,
+        "thread-child",
+        user_id="user-1",
+        kwargs={
+            "input": {"messages": [{"content": "hello"}]},
+            "branch_meta": {"branch_id": "incomplete-only"},
+        },
+    )
+
+    execute_harness_run_job(runtime=runtime, chat=chat, payload={"run_id": record.run_id})
+
+    assert chat.recorded[0]["branch_meta"] is None
+
+
+def test_recovered_stream_continues_event_sequence_from_journal():
+    class EventStore:
+        async def count_events(self, run_id):
+            assert run_id == record.run_id
+            return 5
+
+    class Bridge:
+        def __init__(self):
+            self.events = []
+
+        async def publish(self, run_id, event, data):
+            self.events.append((event, data))
+
+        async def publish_end(self, run_id):
+            self.events.append(("__end__", {"run_id": run_id}))
+
+    harness = _Harness()
+    runtime = _runtime(harness)
+    runtime.event_store = EventStore()
+    runtime.stream_bridge = Bridge()
+    record = _create(
+        runtime,
+        "thread-1",
+        user_id="user-1",
+        kwargs={
+            "input": {"messages": [{"content": "hello"}]},
+            "stream": True,
+            "skip_branch_recommendation": True,
+        },
+    )
+
+    execute_harness_run_job(
+        runtime=runtime, chat=_RecoveryChat(), payload={"run_id": record.run_id}
+    )
+
+    assert [event for event, _ in runtime.stream_bridge.events] == [
+        "run.completed",
+        "run.closed",
+        "__end__",
+    ]
+    assert runtime.stream_bridge.events[0][1]["sequence"] == 6
+    assert runtime.stream_bridge.events[1][1]["sequence"] == 7
+
+
+def test_execute_harness_run_does_not_mark_error_after_finalizer_succeeds(monkeypatch):
+    from focus_agent.api.routers.harness_runs import replay_execution
+
+    harness = _Harness()
+    chat = _RecoveryChat()
+    runtime = _runtime(harness)
+    record = _create(runtime, "thread-1", user_id="user-1", kwargs={"input": {"messages": []}})
+    monkeypatch.setattr(
+        replay_execution,
+        "_harness_run_response",
+        lambda **_kwargs: (_ for _ in ()).throw(RuntimeError("serialization boom")),
+    )
+
+    async def scenario():
+        with pytest.raises(RuntimeError, match="serialization boom"):
+            await _execute_harness_run(
+                runtime=runtime,
+                chat=chat,
+                run_record=record,
+                thread_id="thread-1",
+                user_id="user-1",
+                message="hello",
+                payload={"messages": []},
+                request_id=None,
+                context=RequestContext(user_id="user-1", root_thread_id="thread-1"),
+                branch_meta=None,
+                initial_values={"messages": []},
+                skip_branch_recommendation=True,
+            )
+
+        assert runtime.run_manager.get(record.run_id).status is RunStatus.SUCCESS
+        assert len(chat.recorded) == 1
+        assert chat.recorded[0]["status"] == "succeeded"
+
+    asyncio.run(scenario())

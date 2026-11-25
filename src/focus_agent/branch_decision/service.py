@@ -565,13 +565,11 @@ class BranchDecisionService(
         action = best.action
         target_parent: str | None = None
         suggested_branch_name: str | None = None
+        handoff_message = branch_handoff_message_from_text(message) or str(message or "").strip()
         if action in {
             BranchDecisionAction.FORK_CHILD_BRANCH,
             BranchDecisionAction.FORK_SIBLING_BRANCH,
         }:
-            handoff_message = (
-                branch_handoff_message_from_text(message) or str(message or "").strip()
-            )
             requested_kind = _branch_action_kind_for_decision(action)
             resolved_kind, target_parent = target_parent_thread_id(
                 source_thread_id=thread_id,
@@ -596,10 +594,6 @@ class BranchDecisionService(
                     score=max(best.score, semantic_confidence),
                     rationale=f"{best.rationale}, replacing stale pending branch action.",
                 )
-        else:
-            handoff_message = (
-                branch_handoff_message_from_text(message) or str(message or "").strip()
-            )
         recommendation_target = _recommendation_target_for_decision(action)
         status, gate_reason = self._gate_recommendation_status(
             config=config,
@@ -645,9 +639,6 @@ class BranchDecisionService(
             BranchDecisionAction.FORK_CHILD_BRANCH,
             BranchDecisionAction.FORK_SIBLING_BRANCH,
         }:
-            handoff_message = (
-                branch_handoff_message_from_text(message) or str(message or "").strip()
-            )
             metadata["handoff_message"] = handoff_message
             metadata["handoff_message_preview"] = handoff_message[:240]
         if status == BranchDecisionStatus.SUGGESTED and config.mode == BranchDecisionMode.EXECUTE:

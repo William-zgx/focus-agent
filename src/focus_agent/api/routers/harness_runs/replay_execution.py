@@ -1,12 +1,15 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import fields
 from typing import Any
 
 from fastapi import APIRouter, Depends, Request
 from langchain.messages import HumanMessage
 from langgraph.types import Command
+from pydantic import ValidationError
 
+from focus_agent.core.branching import BranchMeta
 from focus_agent.core.request_context import RequestContext
 from focus_agent.engine.runtime import AppRuntime
 from focus_agent.harness.runtime import RunConflictError, RunStatus
@@ -305,6 +308,7 @@ async def _execute_harness_run(
             message=message,
         )
         finalization = await finalizer.succeed()
+        succeeded = True
         return _harness_run_response(
             runtime=runtime,
             run_id=run_record.run_id,
@@ -312,6 +316,8 @@ async def _execute_harness_run(
             thread_state=finalization.thread_state,
         )
     except Exception as exc:  # noqa: BLE001
+        if succeeded:
+            raise
         await record_failure(exc, payload)
         raise
 
@@ -394,10 +400,37 @@ def execute_harness_run_job(
             run_name="focus_agent_harness_recovery",
         )
     original_context = record.kwargs.get("context")
-    if isinstance(original_context, dict):
-        context = RequestContext(**original_context)
+    if isinstance(original_context, RequestContext):
+        context = original_context
+    elif isinstance(original_context, dict):
+        allowed_fields = {f.name for f in fields(RequestContext)}
+        context_kwargs = {
+            key: value for key, value in original_context.items() if key in allowed_fields
+        }
+        if "skill_hints" in context_kwargs:
+            raw_hints = context_kwargs["skill_hints"]
+            context_kwargs["skill_hints"] = (
+                tuple(str(item) for item in raw_hints)
+                if isinstance(raw_hints, (list, tuple))
+                else ()
+            )
+        context_kwargs.setdefault("user_id", record.user_id)
+        context_kwargs.setdefault("root_thread_id", record.thread_id)
+        context = RequestContext(**context_kwargs)
     else:
         context = RequestContext(user_id=record.user_id, root_thread_id=record.thread_id)
+
+    raw_branch_meta = record.kwargs.get("branch_meta")
+    if isinstance(raw_branch_meta, BranchMeta):
+        branch_meta: BranchMeta | None = raw_branch_meta
+    elif isinstance(raw_branch_meta, dict):
+        try:
+            branch_meta = BranchMeta.model_validate(raw_branch_meta)
+        except ValidationError:
+            branch_meta = None
+    else:
+        branch_meta = None
+
     kind = str(
         record.kwargs.get("kind")
         or ("chat.resume" if input_kind == _COMMAND_RESUME_INPUT_KIND else "chat.turn")
@@ -437,7 +470,7 @@ def execute_harness_run_job(
                     message=_message_text_from_graph_payload(graph_payload),
                     request_id=record.metadata.get("request_id"),
                     context=context,
-                    branch_meta=record.kwargs.get("branch_meta"),
+                    branch_meta=branch_meta,
                     initial_values=initial_values,
                 ),
             )
@@ -454,7 +487,7 @@ def execute_harness_run_job(
                     payload=graph_payload,
                     request_id=record.metadata.get("request_id"),
                     context=context,
-                    branch_meta=record.kwargs.get("branch_meta"),
+                    branch_meta=branch_meta,
                     initial_values=initial_values,
                     skip_branch_recommendation=skip_branch_recommendation,
                     kind=kind,

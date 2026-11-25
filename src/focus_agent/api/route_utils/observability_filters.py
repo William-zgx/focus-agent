@@ -1,11 +1,11 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any
 
-from fastapi import Query
+from fastapi import Depends, Query
 
 from focus_agent.repositories.postgres_trajectory_repository import TrajectoryTurnQuery
 
@@ -60,7 +60,7 @@ class ObservabilityTrajectoryParams:
         )
 
 
-def observability_trajectory_params(
+def _observability_filter_params(
     request_id: str | None = None,
     trace_id: str | None = None,
     thread_id: str | None = None,
@@ -82,38 +82,35 @@ def observability_trajectory_params(
     max_latency_ms: float | None = None,
     min_tool_calls: int | None = None,
     max_tool_calls: int | None = None,
-    newest_first: bool = True,
 ) -> ObservabilityTrajectoryParams:
     return ObservabilityTrajectoryParams(**locals())
 
 
-def observability_trajectory_list_params(
-    request_id: str | None = None,
-    trace_id: str | None = None,
-    thread_id: str | None = None,
-    root_thread_id: str | None = None,
-    parent_thread_id: str | None = None,
-    branch_id: str | None = None,
-    branch_role: list[str] | None = Query(default=None),
-    status: list[str] | None = Query(default=None),
-    scene: list[str] | None = Query(default=None),
-    kind: list[str] | None = Query(default=None),
-    tool: list[str] | None = Query(default=None),
-    model: list[str] | None = Query(default=None, alias="model"),
-    fallback_used: bool | None = None,
-    cache_hit: bool | None = None,
-    has_error: bool | None = None,
-    started_after: datetime | None = None,
-    started_before: datetime | None = None,
-    min_latency_ms: float | None = None,
-    max_latency_ms: float | None = None,
-    min_tool_calls: int | None = None,
-    max_tool_calls: int | None = None,
+def _observability_order_param(newest_first: bool = True) -> bool:
+    return newest_first
+
+
+def _observability_list_tail_params(
     limit: int = Query(default=100, ge=0),
     offset: int = Query(default=0, ge=0),
     newest_first: bool = True,
+) -> tuple[int, int, bool]:
+    return limit, offset, newest_first
+
+
+def observability_trajectory_params(
+    filters: ObservabilityTrajectoryParams = Depends(_observability_filter_params),
+    newest_first: bool = Depends(_observability_order_param),
 ) -> ObservabilityTrajectoryParams:
-    return ObservabilityTrajectoryParams(**locals())
+    return replace(filters, newest_first=newest_first)
+
+
+def observability_trajectory_list_params(
+    filters: ObservabilityTrajectoryParams = Depends(_observability_filter_params),
+    tail: tuple[int, int, bool] = Depends(_observability_list_tail_params),
+) -> ObservabilityTrajectoryParams:
+    limit, offset, newest_first = tail
+    return replace(filters, limit=limit, offset=offset, newest_first=newest_first)
 
 
 __all__ = [
