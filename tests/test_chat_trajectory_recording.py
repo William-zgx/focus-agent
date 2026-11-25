@@ -5,9 +5,6 @@ from types import SimpleNamespace
 
 from focus_agent.retrieval import trajectory as retrieval_trajectory
 from focus_agent.services.chat import trajectory_recording
-from focus_agent.services.chat.threads import (
-    record_turn_trajectory_best_effort as legacy_record_turn_trajectory_best_effort,
-)
 
 
 def _recording_kwargs() -> dict[str, object]:
@@ -29,13 +26,6 @@ def _recording_kwargs() -> dict[str, object]:
         "finished_at": object(),
         "branch_meta": None,
     }
-
-
-def test_threads_reexports_trajectory_recording_function() -> None:
-    assert (
-        legacy_record_turn_trajectory_best_effort
-        is trajectory_recording.record_turn_trajectory_best_effort
-    )
 
 
 def test_record_turn_trajectory_persists_and_indexes(monkeypatch) -> None:

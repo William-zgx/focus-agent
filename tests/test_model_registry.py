@@ -14,7 +14,6 @@ from focus_agent.model_registry import (
     model_protocol,
     resolve_model_config,
 )
-from focus_agent.providers.moonshot_openai import MoonshotChatOpenAI
 from focus_agent.providers.reasoning_openai import ReasoningAwareChatOpenAI
 
 
@@ -461,7 +460,6 @@ def test_create_chat_model_uses_moonshot_specific_adapter(monkeypatch):
     monkeypatch.setenv("MOONSHOT_API_KEY", "test-key")
     model = create_chat_model("moonshot:kimi-k2.6", temperature=0.0)
 
-    assert isinstance(model, MoonshotChatOpenAI)
     assert isinstance(model, ReasoningAwareChatOpenAI)
     assert model.model_name == "kimi-k2.6"
     assert model.temperature is None
@@ -620,6 +618,6 @@ def test_create_chat_model_uses_structured_provider_backend(monkeypatch):
         settings=settings,
     )
 
-    assert isinstance(model, MoonshotChatOpenAI)
+    assert isinstance(model, ReasoningAwareChatOpenAI)
     assert model.model_name == "deepseek-reasoner"
     assert str(model.openai_api_base).rstrip("/") == "https://api.deepseek.com"

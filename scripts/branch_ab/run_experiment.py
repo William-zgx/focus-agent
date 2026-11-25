@@ -180,7 +180,7 @@ def _install_capture(log: list[dict[str, Any]]) -> None:
     import focus_agent.engine.graph_builder as graph_builder
     import focus_agent.engine.model_factory as model_factory
     import focus_agent.model_registry as model_registry
-    import focus_agent.services.branches as branches_package
+    import focus_agent.services.branches.service as branch_service_module
 
     original = model_registry.create_chat_model
 
@@ -194,7 +194,7 @@ def _install_capture(log: list[dict[str, Any]]) -> None:
 
     graph_builder.create_chat_model = factory_for("agent")
     model_factory.create_chat_model = factory_for("agent")
-    branches_package.create_chat_model = factory_for("branch_service")
+    branch_service_module.create_chat_model = factory_for("branch_service")
     model_registry.create_chat_model = factory_for("other")
 
 

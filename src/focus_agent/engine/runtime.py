@@ -1,47 +1,23 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Iterator
-from contextlib import ExitStack, contextmanager
+from collections.abc import Callable
+from contextlib import ExitStack
 from dataclasses import dataclass
 
 from ..branch_decision import BranchDecisionService
 from ..capabilities import ToolRegistry, build_tool_registry
 from ..config import Settings, ensure_runtime_directories
-from ..core.repo_call import has_repo_method
 from ..core.request_context import RequestContext
-from ..engine.local_persistence import (
-    PersistentInMemorySaver as PersistentInMemorySaver,
-)
-from ..engine.local_persistence import (
-    PersistentInMemoryStore as PersistentInMemoryStore,
-)
-from ..engine.local_persistence import (
-    PersistentSQLiteSaver as PersistentSQLiteSaver,
-)
 from ..memory import MemoryExtractor, MemoryPolicy, MemoryRetriever, MemoryWriter
-from ..memory.embedding import MemoryEmbeddingError as MemoryEmbeddingError
 from ..memory.embedding import (
     MemoryEmbeddingService,
     create_memory_embedding_provider,
 )
 from ..observability.otel_runtime import OTelRuntime, initialize_otel_runtime
 from ..repositories.branch_repository import BranchRepository
-from ..repositories.in_memory_branch_repository import (
-    InMemoryBranchRepository as InMemoryBranchRepository,
-)
-from ..repositories.productivity_repository import (
-    InMemoryProductivityRepository as InMemoryProductivityRepository,
-)
-from ..repositories.productivity_repository import (
-    ProductivityRepository,
-)
-from ..repositories.user_repository import (
-    InMemoryUserRepository as InMemoryUserRepository,
-)
-from ..repositories.user_repository import (
-    UserRepository,
-)
+from ..repositories.productivity_repository import ProductivityRepository
+from ..repositories.user_repository import UserRepository
 from ..retrieval.factory import create_retrieval_index
 from ..services.background_work import (
     BackgroundJobHandlerRegistry,
@@ -79,33 +55,12 @@ from .runtime_composition import (
     start_durable_background_worker as _start_durable_background_worker_impl,
 )
 from .runtime_memory_setup import (
-    _memory_embedding_configured as _memory_embedding_configured,
-)
-from .runtime_memory_setup import (
-    _memory_embedding_schema_dimensions as _memory_embedding_schema_dimensions,
-)
-from .runtime_memory_setup import (
     _resolve_memory_embedding_setup as _resolve_memory_embedding_setup_impl,
-)
-from .runtime_memory_setup import (
-    _setup_memory_repository_if_available as _setup_memory_repository_if_available,
 )
 from .runtime_persistence import (
     _create_governance_repository,
     _create_local_fallback_persistence,
     _create_postgres_primary_persistence,
-)
-from .runtime_persistence import (
-    _create_local_checkpointer as _create_local_checkpointer,
-)
-from .runtime_persistence import (
-    _create_repository_with_provider as _create_repository_with_provider,
-)
-from .runtime_persistence import (
-    _postgres_run_journal_cls as _postgres_run_journal_cls,
-)
-from .runtime_persistence import (
-    _sqlite_run_journal_cls as _sqlite_run_journal_cls,
 )
 from .runtime_types import (
     RuntimeMemoryComponents,
@@ -116,9 +71,6 @@ from .runtime_types import (
 )
 
 logger = logging.getLogger("focus_agent.runtime")
-
-PostgresRunJournal: object | None = None
-SQLiteRunJournal: object | None = None
 
 
 def create_focus_agent(*args: object, **kwargs: object) -> object:
@@ -491,42 +443,10 @@ def _create_runtime_services(
     )
 
 
-@contextmanager
-def _langgraph_postgres_pool(*, settings: Settings, name: str) -> Iterator[object]:
-    from psycopg.rows import dict_row
-    from psycopg_pool import ConnectionPool
-
-    assert settings.database_uri is not None
-    min_size = max(0, int(getattr(settings, "postgres_pool_min_size", 2) or 2))
-    max_size = max(1, int(getattr(settings, "db_pool_max", 20) or 20))
-    if min_size > max_size:
-        min_size = max_size
-    with ConnectionPool(
-        settings.database_uri,
-        min_size=min_size,
-        max_size=max_size,
-        kwargs={
-            "autocommit": True,
-            "prepare_threshold": 0,
-            "row_factory": dict_row,
-        },
-        name=name,
-        open=True,
-    ) as pool:
-        yield pool
-
-
-def _setup_component_if_available(component: object) -> None:
-    if has_repo_method(component, "setup"):
-        component.setup()
-
-
 def _resolve_memory_embedding_setup(settings: Settings) -> RuntimeMemoryEmbeddingSetup:
     return _resolve_memory_embedding_setup_impl(
         settings,
         provider_factory=create_memory_embedding_provider,
-        dimensions_resolver=_memory_embedding_schema_dimensions,
-        configured_resolver=_memory_embedding_configured,
     )
 
 
@@ -554,9 +474,3 @@ def _build_tool_registry_compat(
         productivity_repository=productivity_repository,
         tool_registry_builder=build_tool_registry,
     )
-
-
-def _trajectory_enabled(settings: Settings) -> bool:
-    if settings.trajectory_enabled is None:
-        return bool(settings.database_uri)
-    return bool(settings.trajectory_enabled and settings.database_uri)

@@ -1,4 +1,4 @@
-"""Public harness agent APIs with lazy compatibility exports."""
+"""Public harness agent APIs with lazy module exports."""
 
 from importlib import import_module
 from typing import Any

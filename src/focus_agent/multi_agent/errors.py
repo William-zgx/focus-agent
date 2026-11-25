@@ -7,7 +7,7 @@ class MultiAgentError(Exception):
     """Base class for controlled multi-agent coordination errors."""
 
 
-class DeadlockDetected(MultiAgentError):  # noqa: N818 - public compatibility name
+class DeadlockDetected(MultiAgentError):  # noqa: N818
     """Raised when resource wait relationships form a cycle."""
 
 

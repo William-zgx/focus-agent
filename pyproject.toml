@@ -66,8 +66,8 @@ extend-exclude = ["tests/eval/datasets/branch_ab/evidence"]
 
 [tool.ruff.lint]
 # Keep the first Python quality gate intentionally narrow so it does not force a
-# repository-wide cleanup. Import sorting (I), line-length (E501), warnings (W),
-# naming (N), annotations (ANN), and complexity (C90/PLR)
+# repository-wide cleanup. Line-length (E501), warnings (W), naming (N),
+# annotations (ANN), and complexity (C90/PLR)
 # can be enabled after the existing backlog is fixed in smaller batches.
 select = ["E4", "E7", "E9", "F", "B", "I", "UP"]
 ignore = [
@@ -80,9 +80,6 @@ ignore = [
   # Existing provider glue zips sequences whose lengths are owned upstream.
   "B905",
 ]
-
-[tool.ruff.lint.per-file-ignores]
-"src/focus_agent/services/branches.py" = ["F403"]
 
 [tool.ruff.format]
 quote-style = "double"

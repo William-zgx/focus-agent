@@ -134,11 +134,11 @@ def _install_postgres_modules(monkeypatch):
         sys.modules, "focus_agent.repositories.postgres_user_repository", user_module
     )
     monkeypatch.setattr(
-        runtime_mod,
+        runtime_persistence_mod,
         "_langgraph_postgres_pool",
         lambda *, settings, name: _FakeContextManager(f"{name}:{settings.database_uri}"),
     )
-    monkeypatch.setattr(runtime_mod, "PostgresRunJournal", run_journal_cls)
+    monkeypatch.setattr(runtime_persistence_mod, "PostgresRunJournal", run_journal_cls)
 
     return {
         "saver": saver_cls,
@@ -174,7 +174,7 @@ def _patch_runtime_collaborators(monkeypatch, *, build_tool_registry):
     monkeypatch.setattr(runtime_mod, "build_graph", lambda **kwargs: {"graph": kwargs})
     monkeypatch.setattr(runtime_mod, "BranchService", _FakeBranchService)
     monkeypatch.setattr(runtime_mod, "build_tool_registry", build_tool_registry)
-    monkeypatch.setattr(runtime_mod, "SQLiteRunJournal", local_run_journal_cls)
+    monkeypatch.setattr(runtime_persistence_mod, "SQLiteRunJournal", local_run_journal_cls)
     monkeypatch.setattr(runtime_mod, "create_focus_agent", fake_create_focus_agent)
     return {"local_run_journal": local_run_journal_cls}
 
@@ -307,7 +307,7 @@ def test_create_runtime_defaults_local_fallback_to_sqlite_when_database_uri_is_m
             self.__class__.instances.append(self)
 
     fakes = _patch_runtime_collaborators(monkeypatch, build_tool_registry=fake_build_tool_registry)
-    monkeypatch.setattr(runtime_mod, "PersistentSQLiteSaver", _FakeSQLiteSaver)
+    monkeypatch.setattr(runtime_persistence_mod, "PersistentSQLiteSaver", _FakeSQLiteSaver)
     monkeypatch.setattr(runtime_persistence_mod, "PersistentSQLiteStore", _FakeSQLiteStore)
     monkeypatch.setattr(
         "focus_agent.repositories.sqlite_branch_repository.SQLiteBranchRepository",
@@ -382,11 +382,9 @@ def test_create_runtime_selects_explicit_sqlite_persistence_backend(monkeypatch,
         pass
 
     _patch_runtime_collaborators(monkeypatch, build_tool_registry=fake_build_tool_registry)
-    monkeypatch.setattr(runtime_mod, "PersistentInMemorySaver", _FakePickleSaver)
-    monkeypatch.setattr(runtime_mod, "PersistentSQLiteSaver", _FakeSQLiteSaver)
+    monkeypatch.setattr(runtime_persistence_mod, "PersistentInMemorySaver", _FakePickleSaver)
+    monkeypatch.setattr(runtime_persistence_mod, "PersistentSQLiteSaver", _FakeSQLiteSaver)
     monkeypatch.setattr(runtime_persistence_mod, "PersistentSQLiteStore", _FakeSQLiteStore)
-    monkeypatch.setattr(runtime_mod, "InMemoryBranchRepository", _FakeInMemoryBranchRepository)
-    monkeypatch.setattr(runtime_mod, "InMemoryUserRepository", _FakeInMemoryUserRepository)
 
     settings = _make_settings(tmp_path, database_uri=None, trajectory_enabled=None)
     settings.resolved_env["FOCUS_AGENT_CHECKPOINT_BACKEND"] = "sqlite"
@@ -551,10 +549,8 @@ def test_create_runtime_auto_loads_registered_builtin_tool_provider(monkeypatch,
         fake_get_default_tools,
     )
     _patch_runtime_collaborators(monkeypatch, build_tool_registry=runtime_mod.build_tool_registry)
-    monkeypatch.setattr(runtime_mod, "PersistentInMemorySaver", _FakeLocalSaver)
-    monkeypatch.setattr(runtime_mod, "PersistentInMemoryStore", _FakeLocalStore)
-    monkeypatch.setattr(runtime_mod, "InMemoryBranchRepository", _FakeInMemoryBranchRepository)
-    monkeypatch.setattr(runtime_mod, "InMemoryUserRepository", _FakeInMemoryUserRepository)
+    monkeypatch.setattr(runtime_persistence_mod, "PersistentInMemorySaver", _FakeLocalSaver)
+    monkeypatch.setattr(runtime_persistence_mod, "PersistentInMemoryStore", _FakeLocalStore)
 
     settings = _make_settings(tmp_path, database_uri=None, trajectory_enabled=None)
     settings.tool_catalog = ToolCatalogConfig(
@@ -698,10 +694,8 @@ def test_create_runtime_ensures_runtime_directories(monkeypatch, tmp_path):
             self.__class__.instances.append(self)
 
     _patch_runtime_collaborators(monkeypatch, build_tool_registry=fake_build_tool_registry)
-    monkeypatch.setattr(runtime_mod, "PersistentInMemorySaver", _FakeLocalSaver)
-    monkeypatch.setattr(runtime_mod, "PersistentInMemoryStore", _FakeLocalStore)
-    monkeypatch.setattr(runtime_mod, "InMemoryBranchRepository", _FakeInMemoryBranchRepository)
-    monkeypatch.setattr(runtime_mod, "InMemoryUserRepository", _FakeInMemoryUserRepository)
+    monkeypatch.setattr(runtime_persistence_mod, "PersistentInMemorySaver", _FakeLocalSaver)
+    monkeypatch.setattr(runtime_persistence_mod, "PersistentInMemoryStore", _FakeLocalStore)
 
     branch_db_path = tmp_path / "runtime" / "db" / "branches.sqlite3"
     artifact_dir = tmp_path / "runtime" / "artifacts"

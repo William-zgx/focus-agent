@@ -159,7 +159,7 @@ def test_tool_runtime_emits_parallel_and_cache_hit_events(monkeypatch):
     events = []
 
     monkeypatch.setattr(
-        "focus_agent.capabilities.tool_runtime.get_stream_writer",
+        "focus_agent.capabilities.tool_events.get_stream_writer",
         lambda: lambda event: events.append(event),
     )
 
@@ -490,7 +490,7 @@ def test_tool_runtime_reports_parameter_validation_errors_without_invoking_tool(
     events = []
 
     monkeypatch.setattr(
-        "focus_agent.capabilities.tool_runtime.get_stream_writer",
+        "focus_agent.capabilities.tool_events.get_stream_writer",
         lambda: lambda event: events.append(event),
     )
     invoked = False
@@ -730,7 +730,7 @@ def test_tool_runtime_serializes_side_effects_even_when_marked_parallel_safe(mon
     sequence: list[str] = []
 
     monkeypatch.setattr(
-        "focus_agent.capabilities.tool_runtime.get_stream_writer",
+        "focus_agent.capabilities.tool_events.get_stream_writer",
         lambda: lambda event: events.append(event),
     )
 

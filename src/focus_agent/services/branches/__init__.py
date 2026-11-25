@@ -1,7 +1,4 @@
-"""Consolidated branches service modules.
-
-Backward compatibility is preserved by legacy shims under focus_agent.services.branch_*.py.
-"""
+"""Consolidated branches service modules."""
 
 from focus_agent.core.merge_review import generate_merge_proposal
 
@@ -28,11 +25,10 @@ from .actions import (
     target_parent_thread_id,
 )
 from .merge import BranchMemoryPromotionMixin, BranchMergeCoordinator
-from .service import BranchService, create_chat_model
+from .service import BranchService
 
 __all__ = [
     "BranchService",
-    "create_chat_model",
     "normalize_branch_actions",
     "serialize_branch_actions",
     "latest_pending_branch_action",

@@ -10,7 +10,7 @@ from typing import Any
 from focus_agent.runtime.thread_pool import shared_thread_pool
 
 
-class ToolExecutionTimeout(TimeoutError):  # noqa: N818 - public compatibility name
+class ToolExecutionTimeout(TimeoutError):  # noqa: N818
     def __init__(
         self,
         message: str,
@@ -24,7 +24,7 @@ class ToolExecutionTimeout(TimeoutError):  # noqa: N818 - public compatibility n
         super().__init__(message)
 
 
-class ToolExecutionDenied(RuntimeError):  # noqa: N818 - public compatibility name
+class ToolExecutionDenied(RuntimeError):  # noqa: N818
     pass
 
 

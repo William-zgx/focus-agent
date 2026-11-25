@@ -134,27 +134,6 @@ def create_runtime_registries(
     return RuntimeRegistries(skill_registry=skill_registry, tool_registry=tool_registry)
 
 
-def create_runtime_graph(
-    *,
-    settings: Settings,
-    persistence: RuntimePersistence,
-    memory: RuntimeMemoryComponents,
-    registries: RuntimeRegistries,
-    graph_builder: Callable[..., object],
-) -> object:
-    return graph_builder(
-        settings=settings,
-        checkpointer=persistence.checkpointer,
-        store=persistence.store,
-        memory_retriever=memory.memory_retriever,
-        memory_policy=memory.memory_policy,
-        memory_writer=memory.memory_writer,
-        memory_extractor=memory.memory_extractor,
-        skill_registry=registries.skill_registry,
-        tool_registry=registries.tool_registry,
-    )
-
-
 def create_runtime_harness(
     *,
     settings: Settings,

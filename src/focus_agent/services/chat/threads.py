@@ -32,9 +32,6 @@ from .serialization import (
     latest_final_ai_text,
     thread_state_messages,
 )
-from .trajectory_recording import (
-    record_turn_trajectory_best_effort as record_turn_trajectory_best_effort,
-)
 
 logger = logging.getLogger("focus_agent.chat")
 

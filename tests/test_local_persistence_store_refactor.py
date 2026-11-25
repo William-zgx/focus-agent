@@ -5,16 +5,15 @@ from pathlib import Path
 
 import focus_agent.engine.local_persistence as local_persistence
 import focus_agent.engine.local_persistence_store as local_persistence_store
-from focus_agent.engine.local_persistence import PersistentSQLiteStore
-from focus_agent.engine.local_persistence_store import PersistentSQLiteStore as ExtractedStore
+from focus_agent.engine.local_persistence_store import PersistentSQLiteStore
 
 
-def test_sqlite_store_remains_compatibly_exported_from_local_persistence() -> None:
+def test_sqlite_store_lives_in_local_persistence_store_without_compat_reexport() -> None:
     persistence_path = Path(local_persistence.__file__)
 
     assert len(persistence_path.read_text(encoding="utf-8").splitlines()) <= 620
-    assert PersistentSQLiteStore is ExtractedStore
     assert PersistentSQLiteStore is local_persistence_store.PersistentSQLiteStore
+    assert not hasattr(local_persistence, "PersistentSQLiteStore")
 
 
 def test_extracted_sqlite_store_preserves_async_persistence(tmp_path: Path) -> None:
@@ -22,7 +21,7 @@ def test_extracted_sqlite_store_preserves_async_persistence(tmp_path: Path) -> N
     namespace = ("conversation", "root-1")
 
     async def write_item() -> None:
-        store = ExtractedStore(store_path)
+        store = PersistentSQLiteStore(store_path)
         try:
             await store.aput(namespace, "memory-1", {"summary": "async conclusion"})
         finally:
