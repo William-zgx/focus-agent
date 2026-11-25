@@ -99,8 +99,12 @@ jobs:
           if [ -z "$chrome_path" ]; then
             chrome_path="$(find "$HOME/.cache/ms-playwright" -type f \
               \( -path '*/chrome-linux/chrome' \
-              -o -path '*/chrome-linux64/chrome' \
-              -o -path '*/chrome-linux/headless_shell' \
+              -o -path '*/chrome-linux64/chrome' \) \
+              -perm -u+x 2>/dev/null | sort -Vr | head -n 1)"
+          fi
+          if [ -z "$chrome_path" ]; then
+            chrome_path="$(find "$HOME/.cache/ms-playwright" -type f \
+              \( -path '*/chrome-linux/headless_shell' \
               -o -path '*/chrome-linux64/headless_shell' \) \
               -perm -u+x 2>/dev/null | sort -Vr | head -n 1)"
           fi
@@ -325,23 +329,28 @@ jobs:
             > reports/browser-smoke/failure-health.json 2>&1 || true
           ps -ef > reports/browser-smoke/processes.txt
           ss -ltnp > reports/browser-smoke/listeners.txt 2>&1 || true
-          timeout 30s "$CHROME_PATH" \
-            --headless=new \
-            --no-sandbox \
-            --disable-gpu \
-            --disable-dev-shm-usage \
-            --window-size=1440,1000 \
-            --screenshot=reports/browser-smoke/failure-page.png \
-            http://127.0.0.1:8000/app/ \
-            > reports/browser-smoke/failure-chrome.log 2>&1 || true
-          timeout 30s "$CHROME_PATH" \
-            --headless=new \
-            --no-sandbox \
-            --disable-gpu \
-            --disable-dev-shm-usage \
-            --dump-dom \
-            http://127.0.0.1:8000/app/ \
-            > reports/browser-smoke/failure-page.html 2>&1 || true
+          if [ -n "${CHROME_PATH:-}" ] && [ -x "$CHROME_PATH" ]; then
+            timeout 30s "$CHROME_PATH" \
+              --headless=new \
+              --no-sandbox \
+              --disable-gpu \
+              --disable-dev-shm-usage \
+              --window-size=1440,1000 \
+              --screenshot=reports/browser-smoke/failure-page.png \
+              http://127.0.0.1:8000/app/ \
+              > reports/browser-smoke/failure-chrome.log 2>&1 || true
+            timeout 30s "$CHROME_PATH" \
+              --headless=new \
+              --no-sandbox \
+              --disable-gpu \
+              --disable-dev-shm-usage \
+              --dump-dom \
+              http://127.0.0.1:8000/app/ \
+              > reports/browser-smoke/failure-page.html 2>&1 || true
+          else
+            echo "CHROME_PATH is unset or not executable; skipping screenshot and DOM dump." \
+              > reports/browser-smoke/failure-chrome.log
+          fi
 
       - name: Stop background services
         if: always()

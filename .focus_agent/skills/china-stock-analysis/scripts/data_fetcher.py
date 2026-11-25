@@ -59,30 +59,81 @@ def safe_float(value) -> float | None:
         return None
 
 
-def get_cache_path(code: str, data_type: str) -> str:
+def get_cache_path(code: str, data_type: str, years: int = 3) -> str:
     """获取缓存文件路径"""
     cache_dir = os.path.join(os.path.dirname(__file__), ".cache")
-    os.makedirs(cache_dir, exist_ok=True)
     today = datetime.now().strftime("%Y%m%d")
-    return os.path.join(cache_dir, f"{code}_{data_type}_{today}.json")
+    return os.path.join(cache_dir, f"{code}_{data_type}_{years}y_{today}.json")
 
 
-def load_cache(code: str, data_type: str) -> dict | None:
+def _has_cacheable_data(data: dict) -> bool:
+    """判断抓取结果是否包含有效业务数据，避免缓存全失败或空结果"""
+    if not isinstance(data, dict):
+        return False
+    section_keys = (
+        "basic_info",
+        "financial_data",
+        "financial_indicators",
+        "valuation",
+        "price",
+        "holder",
+        "dividend",
+    )
+    present_sections = [key for key in section_keys if key in data]
+    if not present_sections:
+        return bool(data) and "error" not in data
+    for key in present_sections:
+        value = data.get(key)
+        if key == "financial_data" and isinstance(value, dict):
+            if any(
+                isinstance(value.get(stmt), list) and len(value[stmt]) > 0
+                for stmt in ("balance_sheet", "income_statement", "cash_flow")
+            ):
+                return True
+            continue
+        if key == "dividend" and isinstance(value, dict):
+            if value.get("dividend_history"):
+                return True
+            continue
+        if key == "holder" and isinstance(value, dict):
+            if value.get("top_10_holders") or value.get("holder_count_history"):
+                return True
+            continue
+        if isinstance(value, list):
+            if value:
+                return True
+            continue
+        if isinstance(value, dict):
+            non_meta = {
+                k: v
+                for k, v in value.items()
+                if k not in {"code", "error", "note"} and v not in (None, "", [], {})
+            }
+            if non_meta:
+                return True
+    return False
+
+
+def load_cache(code: str, data_type: str, years: int = 3) -> dict | None:
     """加载缓存数据（当天有效）"""
-    cache_path = get_cache_path(code, data_type)
-    if os.path.exists(cache_path):
-        try:
+    try:
+        cache_path = get_cache_path(code, data_type, years=years)
+        if os.path.exists(cache_path):
             with open(cache_path, encoding="utf-8") as f:
-                return json.load(f)
-        except (OSError, json.JSONDecodeError):
-            return None
+                cached = json.load(f)
+            return cached if _has_cacheable_data(cached) else None
+    except (OSError, json.JSONDecodeError):
+        return None
     return None
 
 
-def save_cache(code: str, data_type: str, data: dict):
+def save_cache(code: str, data_type: str, data: dict, years: int = 3):
     """保存缓存数据"""
-    cache_path = get_cache_path(code, data_type)
+    if not _has_cacheable_data(data):
+        return
     try:
+        cache_path = get_cache_path(code, data_type, years=years)
+        os.makedirs(os.path.dirname(cache_path), exist_ok=True)
         with open(cache_path, "w", encoding="utf-8") as f:
             json.dump(data, f, ensure_ascii=False, default=str)
     except OSError:
@@ -288,7 +339,7 @@ def fetch_stock_data(
     """获取单只股票的数据"""
     # 尝试加载缓存
     if use_cache:
-        cached = load_cache(code, data_type)
+        cached = load_cache(code, data_type, years=years)
         if cached:
             print(f"使用缓存数据: {code}")
             return cached
@@ -320,8 +371,8 @@ def fetch_stock_data(
         result["dividend"] = get_dividend_data(code)
 
     # 保存缓存
-    if use_cache:
-        save_cache(code, data_type, result)
+    if use_cache and _has_cacheable_data(result):
+        save_cache(code, data_type, result, years=years)
 
     print(f"数据获取完成: {code}")
     return result

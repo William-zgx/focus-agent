@@ -129,10 +129,14 @@ class StockScreener:
             return df
 
         numeric_col = pd.to_numeric(df[column], errors="coerce")
+        mask = None
         if min_val is not None:
-            df = df[numeric_col >= min_val]
+            mask = numeric_col >= min_val
         if max_val is not None:
-            df = df[numeric_col <= max_val]
+            max_mask = numeric_col <= max_val
+            mask = max_mask if mask is None else (mask & max_mask)
+        if mask is not None:
+            return df[mask]
         return df
 
     def _find_column(self, df: pd.DataFrame, candidates: list[str]) -> str:
@@ -166,6 +170,14 @@ class StockScreener:
         filtered = self._apply_numeric_filter(
             filtered, "资产负债率", max_val=filters.get("debt_ratio_max")
         )
+
+        # 股息率筛选
+        if filters.get("dividend_min") is not None:
+            dividend_col = self._find_column(filtered, ["股息率", "股息率(%)", "股息率-动态"])
+            if dividend_col:
+                filtered = self._apply_numeric_filter(
+                    filtered, dividend_col, min_val=filters["dividend_min"]
+                )
 
         # 总市值筛选（转换为亿）
         if "总市值" in filtered.columns:
@@ -215,8 +227,9 @@ class StockScreener:
                     score -= 5
 
             # ROE评分
-            roe_col = self._find_column(
-                row.index.to_frame(), ["净资产收益率", "ROE", "加权净资产收益率"]
+            roe_col = next(
+                (col for col in ("净资产收益率", "ROE", "加权净资产收益率") if col in row.index),
+                None,
             )
             if roe_col:
                 roe = self._get_numeric_value(row, roe_col)

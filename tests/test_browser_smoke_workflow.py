@@ -73,6 +73,9 @@ def test_browser_smoke_workflow_installs_chrome_and_runs_real_interactions() -> 
     assert 'find "$HOME/.cache/ms-playwright"' in chrome_step["run"]
     assert "chrome-linux/chrome" in chrome_step["run"]
     assert "headless_shell" in chrome_step["run"]
+    assert chrome_step["run"].index("chrome-linux/chrome") < chrome_step["run"].index(
+        "headless_shell"
+    )
     assert 'if [ -z "$chrome_path" ]' in chrome_step["run"]
     assert "CHROME_PATH" in chrome_step["run"]
     assert "make web-build" in source
@@ -119,6 +122,7 @@ def test_browser_smoke_workflow_is_secret_free_and_fail_closed_with_diagnostics(
     assert 'if [ "$fixture_pgid" != "$fixture_pid" ]' in fixture_step["run"]
     assert diagnostics_step["if"] == "failure()"
     assert "mkdir -p reports/browser-smoke" in diagnostics_step["run"]
+    assert 'if [ -n "${CHROME_PATH:-}" ] && [ -x "$CHROME_PATH" ]' in diagnostics_step["run"]
     assert "--screenshot=reports/browser-smoke/failure-page.png" in diagnostics_step["run"]
     assert cleanup_step["if"] == "always()"
     assert '[[ "$pid" =~ ^[1-9][0-9]*$ ]]' in cleanup_step["run"]
