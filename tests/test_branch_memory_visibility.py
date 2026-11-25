@@ -123,6 +123,14 @@ def test_scoped_render_drops_unmerged_branch_records_on_main():
     assert "branch-only claim" not in main_block
     assert "branch-only claim" in branch_block
 
+    synthesize_block = render_scoped_context_memories(
+        {**state, "branch_meta": {"branch_id": "b1"}},
+        prompt_mode=PromptMode.SYNTHESIZE,
+        represented_lines=[],
+        fallback="",
+    )
+    assert "branch-only claim" not in synthesize_block
+
 
 def test_scoped_render_rejects_foreign_owner_and_root_records():
     own = _turn_summary("current owner decision", branch_id=None).model_dump(mode="json")

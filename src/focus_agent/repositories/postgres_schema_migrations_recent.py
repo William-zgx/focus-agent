@@ -651,6 +651,15 @@ def _run_migration_v18(execute: Callable[..., object]) -> None:
     )
 
 
+def _run_migration_v20(execute: Callable[..., object]) -> None:
+    execute(
+        """
+        ALTER TABLE focus_background_jobs
+        ADD COLUMN IF NOT EXISTS requeue_requested BOOLEAN NOT NULL DEFAULT FALSE
+        """
+    )
+
+
 def _normalize_pgvector_extension_mode(value: object) -> str:
     normalized = str(value or "").strip().lower().replace("-", "_")
     if normalized in {"auto", "auto_create", "create", "create_if_missing"}:
@@ -670,4 +679,5 @@ __all__ = [
     "_run_migration_v16",
     "_run_migration_v17",
     "_run_migration_v18",
+    "_run_migration_v20",
 ]

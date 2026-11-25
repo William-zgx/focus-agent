@@ -32,6 +32,7 @@ from .postgres_memory_queries import (
     audit_event_filters,
     candidate_filters,
     memory_list_filters,
+    not_tombstoned_clause,
     where_clause,
 )
 from .postgres_schema import (
@@ -184,7 +185,7 @@ class PostgresMemoryRepository(PostgresMemoryEmbeddingMixin, PostgresMixin, Memo
         }
         with self._cursor(dict_row=True) as cur:
             cur.execute(
-                """
+                f"""
                     UPDATE focus_memories
                     SET
                         namespace = %(namespace)s,
@@ -211,11 +212,7 @@ class PostgresMemoryRepository(PostgresMemoryEmbeddingMixin, PostgresMixin, Memo
                       AND updated_at = %(expected_updated_at)s
                       AND status <> 'forgotten'
                       AND deleted_at IS NULL
-                      AND NOT EXISTS (
-                          SELECT 1
-                          FROM focus_memory_tombstones
-                          WHERE memory_id = focus_memories.memory_id
-                      )
+                      AND {not_tombstoned_clause()}
                     """,
                 params,
             )
@@ -251,7 +248,7 @@ class PostgresMemoryRepository(PostgresMemoryEmbeddingMixin, PostgresMixin, Memo
         payload = record.model_dump(mode="json")
         with self._cursor(dict_row=True) as cur:
             cur.execute(
-                """
+                f"""
                     INSERT INTO focus_memories (
                         memory_id, namespace, kind, scope, visibility, status,
                         embedding_status,
@@ -267,11 +264,7 @@ class PostgresMemoryRepository(PostgresMemoryEmbeddingMixin, PostgresMixin, Memo
                         %(semantic_key)s, %(fingerprint)s, %(confidence)s, %(importance)s,
                         %(summary)s, %(content)s, %(promoted_to_main)s,
                         %(created_at)s, %(updated_at)s, %(deleted_at)s, %(data_json)s
-                    WHERE NOT EXISTS (
-                        SELECT 1
-                        FROM focus_memory_tombstones
-                        WHERE memory_id = %(memory_id)s
-                    )
+                    WHERE {not_tombstoned_clause("%(memory_id)s")}
                     ON CONFLICT (memory_id) DO UPDATE SET
                         namespace = EXCLUDED.namespace,
                         kind = EXCLUDED.kind,
@@ -295,11 +288,7 @@ class PostgresMemoryRepository(PostgresMemoryEmbeddingMixin, PostgresMixin, Memo
                         data_json = EXCLUDED.data_json
                     WHERE focus_memories.status <> 'forgotten'
                       AND focus_memories.deleted_at IS NULL
-                      AND NOT EXISTS (
-                          SELECT 1
-                          FROM focus_memory_tombstones
-                          WHERE memory_id = focus_memories.memory_id
-                      )
+                      AND {not_tombstoned_clause()}
                     """,
                 record_params(record, payload=payload),
             )
@@ -335,11 +324,7 @@ class PostgresMemoryRepository(PostgresMemoryEmbeddingMixin, PostgresMixin, Memo
                     WHERE memory_id = %(memory_id)s
                       AND status <> 'forgotten'
                       AND deleted_at IS NULL
-                      AND NOT EXISTS (
-                          SELECT 1
-                          FROM focus_memory_tombstones
-                          WHERE memory_id = focus_memories.memory_id
-                      )
+                      AND {not_tombstoned_clause()}
                       {revision_clause}
                     """,
                 {
@@ -365,7 +350,7 @@ class PostgresMemoryRepository(PostgresMemoryEmbeddingMixin, PostgresMixin, Memo
             "namespace = %(namespace)s",
             "status != 'forgotten'",
             "deleted_at IS NULL",
-            "NOT EXISTS (SELECT 1 FROM focus_memory_tombstones WHERE memory_id = focus_memories.memory_id)",
+            not_tombstoned_clause(),
             "(fingerprint = %(fingerprint)s OR semantic_key = %(semantic_key)s)",
         ]
         params: dict[str, Any] = {
@@ -408,7 +393,7 @@ class PostgresMemoryRepository(PostgresMemoryEmbeddingMixin, PostgresMixin, Memo
         like_query = f"%{normalized_query}%" if normalized_query else "%"
         with self._cursor(dict_row=True) as cur:
             cur.execute(
-                """
+                f"""
                     SELECT data_json,
                            CASE
                              WHEN %(query)s = '' THEN 0.0
@@ -421,6 +406,7 @@ class PostgresMemoryRepository(PostgresMemoryEmbeddingMixin, PostgresMixin, Memo
                     WHERE namespace = %(namespace)s
                       AND status = 'active'
                       AND deleted_at IS NULL
+                      AND {not_tombstoned_clause()}
                       AND (
                         %(query)s = ''
                         OR to_tsvector('simple', coalesce(summary, '') || ' ' || coalesce(content, ''))
@@ -494,24 +480,58 @@ class PostgresMemoryRepository(PostgresMemoryEmbeddingMixin, PostgresMixin, Memo
         actor: str | None = None,
         reason: str | None = None,
     ) -> str | None:
-        existing = self.get_record(memory_id)
-        if existing is None:
-            return None
-        if namespace is not None and existing.namespace != namespace:
-            return None
-        now = datetime.now(UTC)
-        updated = existing.model_copy(
-            update={
-                "status": MemoryStatus.FORGOTTEN,
-                "content": "",
-                "summary": "[forgotten]",
-                "deleted_at": now,
-                "updated_at": now,
-            }
-        )
-        self.upsert_record(updated)
         tombstone_id = str(uuid4())
         with self._cursor(dict_row=True) as cur:
+            cur.execute(
+                """
+                    SELECT data_json, updated_at
+                    FROM focus_memories
+                    WHERE memory_id = %s
+                    FOR UPDATE
+                    """,
+                (memory_id,),
+            )
+            existing_row = cur.fetchone()
+            if existing_row is None:
+                return None
+            existing = record_from_payload(existing_row["data_json"]).model_copy(
+                update={"updated_at": existing_row["updated_at"]}
+            )
+            if namespace is not None and existing.namespace != namespace:
+                return None
+            now = datetime.now(UTC)
+            updated = existing.model_copy(
+                update={
+                    "status": MemoryStatus.FORGOTTEN,
+                    "content": "",
+                    "summary": "[forgotten]",
+                    "deleted_at": existing.deleted_at or now,
+                    "updated_at": now,
+                }
+            )
+            payload = updated.model_dump(mode="json")
+            cur.execute(
+                """
+                    UPDATE focus_memories
+                    SET
+                        status = %(status)s,
+                        content = %(content)s,
+                        summary = %(summary)s,
+                        deleted_at = %(deleted_at)s,
+                        updated_at = %(updated_at)s,
+                        data_json = %(data_json)s
+                    WHERE memory_id = %(memory_id)s
+                    """,
+                {
+                    "memory_id": memory_id,
+                    "status": updated.status.value,
+                    "content": updated.content,
+                    "summary": updated.summary,
+                    "deleted_at": updated.deleted_at,
+                    "updated_at": updated.updated_at,
+                    "data_json": Jsonb(payload),
+                },
+            )
             cur.execute(
                 """
                     INSERT INTO focus_memory_tombstones (
@@ -554,7 +574,7 @@ class PostgresMemoryRepository(PostgresMemoryEmbeddingMixin, PostgresMixin, Memo
                 },
             )
             row = cur.fetchone()
-        self.delete_embedding(memory_id)
+            cur.execute("DELETE FROM focus_memory_embeddings WHERE memory_id = %s", (memory_id,))
         return str(row["tombstone_id"]) if row else tombstone_id
 
     def append_audit_event(self, event: MemoryAuditEvent) -> str:

@@ -365,7 +365,10 @@ class MemoryRetriever:
             record = records.get(hit.source_id)
             if record is None or tuple(record.namespace) != namespace:
                 continue
-            if getattr(record.status, "value", record.status) != "active":
+            if (
+                getattr(record.status, "value", record.status) != "active"
+                or record.deleted_at is not None
+            ):
                 continue
             document_fingerprint = hit.fields.get("fingerprint")
             if document_fingerprint and document_fingerprint != (

@@ -101,3 +101,59 @@ def test_legacy_invalid_tombstone_fields_skip_only_the_invalid_record():
     )
 
     assert [hit.record.memory_id for hit in bundle.hits] == ["valid-active"]
+
+
+def test_retrieval_index_search_skips_active_record_with_deleted_at():
+    from datetime import UTC, datetime
+
+    from focus_agent.memory.models import (
+        MemoryKind,
+        MemoryRecord,
+        MemoryScope,
+        MemoryStatus,
+        MemoryVisibility,
+    )
+    from focus_agent.retrieval import InMemoryRetrievalIndex, RetrievalDocument
+
+    namespace = ("conversation", "root-1", "main")
+    deleted_active = MemoryRecord(
+        memory_id="mem-soft-deleted",
+        kind=MemoryKind.PROJECT_FACT,
+        scope=MemoryScope.ROOT_THREAD,
+        visibility=MemoryVisibility.SHARED,
+        status=MemoryStatus.ACTIVE,
+        deleted_at=datetime.now(UTC),
+        namespace=namespace,
+        content="soft deleted secret marker",
+        summary="soft deleted secret marker",
+        root_thread_id="root-1",
+        user_id="user-1",
+    )
+
+    class _Repo:
+        def get_records(self, ids):
+            return (
+                {deleted_active.memory_id: deleted_active}
+                if deleted_active.memory_id in ids
+                else {}
+            )
+
+        def search(self, **_kwargs):
+            return []
+
+    index = InMemoryRetrievalIndex()
+    index.upsert(
+        RetrievalDocument(
+            collection="focus_memory",
+            doc_id=f"memory:{deleted_active.memory_id}",
+            source_id=deleted_active.memory_id,
+            text="soft deleted secret marker",
+            fields={"namespace": namespace, "status": "active"},
+        )
+    )
+
+    retriever = MemoryRetriever(repository=_Repo(), retrieval_index=index)
+    hits, status = retriever._search_retrieval_namespace(namespace, "secret marker", limit=5)
+
+    assert status == "completed"
+    assert hits == []

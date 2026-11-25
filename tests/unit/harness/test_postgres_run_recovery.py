@@ -4,7 +4,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from focus_agent.harness.observability.postgres_run_journal import PostgresRunJournal
-from focus_agent.services.coordination_postgres import PostgresBackgroundJobDeduperBackend
+from focus_agent.services.coordination_postgres_jobs import PostgresBackgroundJobDeduperBackend
 
 
 class _Cursor:

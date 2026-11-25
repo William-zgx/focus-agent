@@ -7,8 +7,9 @@ import psycopg
 
 from .postgres_schema_migrations import _MIGRATIONS as _BASE_MIGRATIONS
 from .postgres_schema_migrations import _run_migration_v10
+from .postgres_schema_migrations_recent import _run_migration_v20
 
-SCHEMA_VERSION = 19
+SCHEMA_VERSION = 20
 _SCHEMA_MIGRATION_LOCK_ID = 7612044473148256129
 _CREATED_TABLE_PATTERN = re.compile(
     r"\bCREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?"
@@ -339,7 +340,11 @@ def _run_migration_v19(execute: Callable[..., object]) -> None:
         execute(statement)
 
 
-_MIGRATIONS = (*_BASE_MIGRATIONS, (SCHEMA_VERSION, _run_migration_v19))
+_MIGRATIONS = (
+    *_BASE_MIGRATIONS,
+    (19, _run_migration_v19),
+    (SCHEMA_VERSION, _run_migration_v20),
+)
 
 
 def app_postgres_schema_baseline_statements() -> tuple[str, ...]:

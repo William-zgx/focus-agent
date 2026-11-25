@@ -126,3 +126,7 @@ def candidate_filters(
 
 def where_clause(clauses: list[str]) -> str:
     return f"WHERE {' AND '.join(clauses)}" if clauses else ""
+
+
+def not_tombstoned_clause(memory_id_ref: str = "focus_memories.memory_id") -> str:
+    return f"NOT EXISTS ( SELECT 1 FROM focus_memory_tombstones WHERE memory_id = {memory_id_ref} )"

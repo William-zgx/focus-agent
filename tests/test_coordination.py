@@ -129,13 +129,15 @@ def test_postgres_rate_limit_backend_uses_shared_bucket_table(monkeypatch) -> No
     assert "INSERT INTO focus_rate_limit_buckets" in statement
     assert "ON CONFLICT (bucket_key) DO UPDATE" in statement
     assert "token_count = CASE" in statement
-    assert "focus_rate_limit_buckets.token_count < %s" in statement
+    assert "focus_rate_limit_buckets.token_count <= %s" in statement
     assert executed[0][1] == ("principal:user-1", 60.0, 2, 60.0, 60.0)
     assert result.allowed is True
     assert result.remaining == 0
 
 
 def test_postgres_rate_limit_backend_rejects_when_bucket_is_full(monkeypatch) -> None:
+    token_count = 0
+
     class FakeCursor:
         def __enter__(self):
             return self
@@ -144,11 +146,21 @@ def test_postgres_rate_limit_backend_rejects_when_bucket_is_full(monkeypatch) ->
             return False
 
         def execute(self, sql, params=None):
-            self.sql = sql
+            nonlocal token_count
+            self.sql = " ".join(sql.split())
             self.params = params
+            limit = int(params[2])
+            if token_count == 0:
+                token_count = 1
+            elif "focus_rate_limit_buckets.token_count <= %s" in self.sql:
+                if token_count <= limit:
+                    token_count += 1
+            elif "focus_rate_limit_buckets.token_count < %s" in self.sql:
+                if token_count < limit:
+                    token_count += 1
 
         def fetchone(self):
-            return {"token_count": 3, "retry_after_seconds": 7.25}
+            return {"token_count": token_count, "retry_after_seconds": 7.25}
 
     class FakeConnection:
         def __enter__(self):
@@ -165,15 +177,16 @@ def test_postgres_rate_limit_backend_rejects_when_bucket_is_full(monkeypatch) ->
         lambda uri, row_factory=None: FakeConnection(),
     )
 
-    result = PostgresRateLimitBackend("postgresql://example").check(
-        key="principal:user-1",
-        limit=2,
-        window_seconds=60.0,
-    )
+    backend = PostgresRateLimitBackend("postgresql://example")
+    first = backend.check(key="principal:user-1", limit=2, window_seconds=60.0)
+    second = backend.check(key="principal:user-1", limit=2, window_seconds=60.0)
+    third = backend.check(key="principal:user-1", limit=2, window_seconds=60.0)
+    fourth = backend.check(key="principal:user-1", limit=2, window_seconds=60.0)
 
-    assert result.allowed is False
-    assert result.remaining == 0
-    assert result.retry_after_seconds == 7.25
+    assert (first.allowed, first.remaining) == (True, 1)
+    assert (second.allowed, second.remaining) == (True, 0)
+    assert (third.allowed, third.remaining, third.retry_after_seconds) == (False, 0, 7.25)
+    assert (fourth.allowed, fourth.remaining, fourth.retry_after_seconds) == (False, 0, 7.25)
 
 
 def test_in_memory_background_job_heartbeats_and_rejects_stale_claims() -> None:

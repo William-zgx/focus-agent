@@ -255,6 +255,12 @@ def _lookup_namespaces(
     )
 
 
+def _memory_retrieval_index(context: ToolBuildContext) -> Any:
+    return context.retrieval_index or getattr(
+        context.memory_embedding_service, "retrieval_index", None
+    )
+
+
 def _search_memory_hits(
     context: ToolBuildContext,
     *,
@@ -272,8 +278,7 @@ def _search_memory_hits(
         default_limit=search_limit,
         retrieval_mode="hybrid",
         embedding_provider=provider,
-        retrieval_index=context.retrieval_index
-        or getattr(memory_embedding_service, "retrieval_index", None),
+        retrieval_index=_memory_retrieval_index(context),
     )
     hits = []
     query_vector = None
@@ -317,6 +322,7 @@ def _forget_memory(
         service = MemoryService(
             repository=memory_repository,
             embedding_service=context.memory_embedding_service,
+            retrieval_index=_memory_retrieval_index(context),
         )
         for candidate_namespace in namespaces:
             decision = service.forget(
@@ -397,6 +403,7 @@ def build_memory_save_tool(
                 decision = MemoryService(
                     repository=memory_repository,
                     embedding_service=context.memory_embedding_service,
+                    retrieval_index=_memory_retrieval_index(context),
                 ).upsert_request(
                     record,
                     actor="memory_save_tool",

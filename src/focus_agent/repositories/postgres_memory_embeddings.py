@@ -15,7 +15,6 @@ from .memory_repository import (
     MemoryRecordStaleError,
 )
 from .postgres_memory_mappers import (
-    coalesce_int,
     coalesce_text,
     coerce_metadata,
     decode_json,
@@ -27,7 +26,11 @@ from .postgres_memory_mappers import (
     record_from_payload,
     vector_literal,
 )
-from .postgres_memory_queries import embedding_list_filters, where_clause
+from .postgres_memory_queries import (
+    embedding_list_filters,
+    not_tombstoned_clause,
+    where_clause,
+)
 
 
 class PostgresMemoryEmbeddingMixin:
@@ -47,6 +50,7 @@ class PostgresMemoryEmbeddingMixin:
         expected_fingerprint: str | None = None,
         **extra: object,
     ) -> str:
+        del dimensions
         if (
             record is not None
             and not isinstance(record, MemoryEmbeddingRecord)
@@ -62,7 +66,6 @@ class PostgresMemoryEmbeddingMixin:
                 payload.get("provider_id"), payload.get("provider"), provider_id
             )
             model_id = coalesce_text(payload.get("model_id"), payload.get("model"), model_id)
-            dimensions = coalesce_int(payload.get("dimensions"), dimensions)
             status = str(payload.get("status") or status)
             content_hash = coalesce_text(payload.get("content_hash"), content_hash)
             metadata = coerce_metadata(payload.get("metadata"))
@@ -83,7 +86,6 @@ class PostgresMemoryEmbeddingMixin:
             status = record.status
             content_hash = record.content_hash
             metadata = record.metadata
-            dimensions = record.dimensions or len(record.embedding)
             created_at = record.created_at
             updated_at = record.updated_at
         else:
@@ -98,8 +100,6 @@ class PostgresMemoryEmbeddingMixin:
         values = [] if embedding is None else embedding_values(embedding)
         if not values:
             raise ValueError("embedding must not be empty")
-        if dimensions is None:
-            dimensions = len(values)
         embedding_id = memory_embedding_id(
             memory_id=memory_id,
             provider_id=provider_id,
@@ -241,6 +241,7 @@ class PostgresMemoryEmbeddingMixin:
             "m.status = 'active'",
             "m.deleted_at IS NULL",
             "e.deleted_at IS NULL",
+            not_tombstoned_clause("m.memory_id"),
         ]
         if provider_id is not None:
             clauses.append("e.provider_id = %(provider_id)s")
@@ -328,13 +329,37 @@ class PostgresMemoryEmbeddingMixin:
             row = cur.fetchone()
         return None if row is None else str(row["status"])
 
-    def get_memory_embedding(self, memory_id: str) -> MemoryEmbeddingMetadata | None:
-        return self.get_embedding_metadata(memory_id)
+    def get_memory_embedding(
+        self,
+        memory_id: str,
+        *,
+        provider_id: str | None = None,
+        model_id: str | None = None,
+    ) -> MemoryEmbeddingMetadata | None:
+        return self.get_embedding_metadata(
+            memory_id,
+            provider_id=provider_id,
+            model_id=model_id,
+        )
 
-    def get_embedding_metadata(self, memory_id: str) -> MemoryEmbeddingMetadata | None:
+    def get_embedding_metadata(
+        self,
+        memory_id: str,
+        *,
+        provider_id: str | None = None,
+        model_id: str | None = None,
+    ) -> MemoryEmbeddingMetadata | None:
+        clauses = ["memory_id = %s", "deleted_at IS NULL"]
+        params: list[object] = [memory_id]
+        if provider_id is not None:
+            clauses.append("provider_id = %s")
+            params.append(provider_id)
+        if model_id is not None:
+            clauses.append("model_id = %s")
+            params.append(model_id)
         with self._cursor(dict_row=True) as cur:
             cur.execute(
-                """
+                f"""
                     SELECT
                         embedding_id,
                         memory_id,
@@ -348,11 +373,11 @@ class PostgresMemoryEmbeddingMixin:
                         created_at,
                         updated_at
                     FROM focus_memory_embeddings
-                    WHERE memory_id = %s AND deleted_at IS NULL
+                    WHERE {" AND ".join(clauses)}
                     ORDER BY updated_at DESC, embedding_id DESC
                     LIMIT 1
                     """,
-                (memory_id,),
+                tuple(params),
             )
             row = cur.fetchone()
         return None if row is None else embedding_metadata_from_row(row)

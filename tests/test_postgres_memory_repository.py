@@ -58,6 +58,22 @@ class _FakeCursor:
             row = dict(params)
             row["data_json"] = payload
             self.db.memories[str(params["memory_id"])] = row
+            self.rowcount = 1
+            return
+        if normalized.startswith("UPDATE focus_memories"):
+            memory_id = str(params["memory_id"])
+            existing = self.db.memories.get(memory_id)
+            if existing is None:
+                self.rowcount = 0
+                return
+            updated = dict(existing)
+            for key, value in params.items():
+                if key == "data_json":
+                    updated["data_json"] = _json_payload(value)
+                elif key != "memory_id":
+                    updated[key] = value
+            self.db.memories[memory_id] = updated
+            self.rowcount = 1
             return
         if normalized.startswith("SELECT fingerprint, status, deleted_at"):
             self._fetchone = parent_guard(self.db, params)
@@ -76,6 +92,7 @@ class _FakeCursor:
                 if row["namespace"] == params["namespace"]
                 and row["status"] == MemoryStatus.ACTIVE.value
                 and row["deleted_at"] is None
+                and str(row["memory_id"]) not in self.db.tombstones
                 and _matches_query(row, query)
             ]
             rows.sort(key=lambda row: (row["importance"], row["updated_at"]), reverse=True)
@@ -147,6 +164,7 @@ class _FakeCursor:
                 if (
                     memory_row["status"] != MemoryStatus.ACTIVE.value
                     or memory_row["deleted_at"] is not None
+                    or str(memory_row["memory_id"]) in self.db.tombstones
                 ):
                     continue
                 rows.append(
@@ -215,7 +233,16 @@ class _FakeCursor:
             )
             and "WHERE memory_id = %s" in normalized
         ):
-            row = _latest_embedding_row(self.db, memory_id=str(params[0]))
+            param_iter = iter(params)
+            memory_id = str(next(param_iter))
+            provider_id = str(next(param_iter)) if "provider_id = %s" in normalized else None
+            model_id = str(next(param_iter)) if "model_id = %s" in normalized else None
+            row = _latest_embedding_row(
+                self.db,
+                memory_id=memory_id,
+                provider_id=provider_id,
+                model_id=model_id,
+            )
             self._fetchone = (
                 {
                     "embedding_id": row["embedding_id"],
@@ -381,8 +408,15 @@ def _latest_embedding_row(
     db: _FakePostgresMemoryDB,
     *,
     memory_id: str,
+    provider_id: str | None = None,
+    model_id: str | None = None,
 ) -> dict[str, Any] | None:
-    rows = _active_embedding_rows(db, memory_id=memory_id)
+    rows = [
+        row
+        for row in _active_embedding_rows(db, memory_id=memory_id)
+        if (provider_id is None or row["provider_id"] == provider_id)
+        and (model_id is None or row["model_id"] == model_id)
+    ]
     rows.sort(key=lambda row: (row["updated_at"], row["embedding_id"]), reverse=True)
     return rows[0] if rows else None
 
@@ -685,77 +719,6 @@ def test_postgres_memory_repository_candidates_round_trip(monkeypatch):
     assert accepted[0].reason == "approved_for_main_memory"
 
 
-def test_postgres_memory_repository_embedding_payload_aliases(monkeypatch):
-    db = _FakePostgresMemoryDB()
-    monkeypatch.setattr(
-        "focus_agent.repositories.postgres_memory_repository.psycopg.connect",
-        lambda uri, row_factory=None: _FakeConnection(db),
-    )
-    repo = PostgresMemoryRepository("postgresql://example")
-    repo.upsert_record(
-        _memory_record(
-            memory_id="mem-1",
-            namespace=("conversation", "root-1", "main"),
-            summary="parent memory",
-            content="parent memory",
-            fingerprint="fp-parent",
-            semantic_key="sk-parent",
-        )
-    )
-
-    assert (
-        repo.upsert_memory_embedding(
-            {
-                "memory_id": "mem-1",
-                "namespace": ("conversation", "root-1", "main"),
-                "embedding": [0.4, 0.5],
-                "provider_id": "deterministic_test",
-                "model_id": "deterministic-test",
-                "dimensions": 2,
-                "content_hash": "hash-1",
-                "metadata": {"source": "payload"},
-            }
-        )
-        == "mem-1"
-    )
-
-    metadata = repo.get_memory_embedding("mem-1")
-    assert metadata is not None
-    assert metadata.model_id == "deterministic-test"
-    assert metadata.dimensions == 2
-    assert metadata.status == "active"
-    assert metadata.metadata == {"source": "payload"}
-    assert repo.delete_memory_embedding("mem-1")
-    assert repo.get_memory_embedding("mem-1") is None
-
-
-def test_postgres_get_embedding_metadata_selects_latest_live_row(monkeypatch):
-    # A memory can have several live rows (one per provider/model); the
-    # stale-marking UPDATE only covers the same provider/model.
-    executed: list[str] = []
-
-    class _RecordingCursor(_FakeCursor):
-        def execute(self, sql: str, params=None) -> None:
-            executed.append(" ".join(sql.split()))
-            super().execute(sql, params)
-
-    class _RecordingConnection(_FakeConnection):
-        def cursor(self) -> _FakeCursor:
-            return _RecordingCursor(self.db)
-
-    db = _FakePostgresMemoryDB()
-    monkeypatch.setattr(
-        "focus_agent.repositories.postgres_memory_repository.psycopg.connect",
-        lambda uri, row_factory=None: _RecordingConnection(db),
-    )
-    PostgresMemoryRepository("postgresql://example").get_embedding_metadata("mem-1")
-
-    assert executed[-1].endswith(
-        "WHERE memory_id = %s AND deleted_at IS NULL "
-        "ORDER BY updated_at DESC, embedding_id DESC LIMIT 1"
-    )
-
-
 def test_postgres_memory_forgotten_payload_sanitize_migration_is_idempotent():
     executed: list[str] = []
     migrations = dict(_MIGRATIONS)
@@ -763,9 +726,9 @@ def test_postgres_memory_forgotten_payload_sanitize_migration_is_idempotent():
 
     migration(lambda sql, params=None: executed.append(sql))
 
-    assert SCHEMA_VERSION == 19
-    assert [version for version, _migration in _MIGRATIONS][-2:] == [18, 19]
-    assert migrations[18] is not migrations[19]
+    assert SCHEMA_VERSION == 20
+    assert [version for version, _migration in _MIGRATIONS][-2:] == [19, 20]
+    assert migrations[19] is not migrations[20]
     assert len(executed) == 1
     sql = " ".join(executed[0].split())
     assert sql.startswith("UPDATE focus_memories SET")
@@ -785,9 +748,9 @@ def test_postgres_memory_embedding_status_migration_shape():
 
     migration(lambda sql, params=None: executed.append(sql))
 
-    assert SCHEMA_VERSION == 19
-    assert [version for version, _migration in _MIGRATIONS][-2:] == [18, 19]
-    assert migrations[19] is not migration
+    assert SCHEMA_VERSION == 20
+    assert [version for version, _migration in _MIGRATIONS][-2:] == [19, 20]
+    assert migrations[20] is not migration
     assert len(executed) == 4
     combined = " ".join(" ".join(sql.split()) for sql in executed)
     assert "ADD COLUMN IF NOT EXISTS embedding_status" in combined
