@@ -1,13 +1,10 @@
 from __future__ import annotations
 
-import importlib
 import os
 import re
+import tempfile
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
-
-if TYPE_CHECKING:
-    from focus_agent.api.contract_models.admin_config import AdminConfigSourceResponse
+from typing import Any
 
 from focus_agent.config import (
     DEFAULT_LOCAL_ENV_FILE,
@@ -15,11 +12,9 @@ from focus_agent.config import (
     DEFAULT_TOOL_CATALOG_DOC,
 )
 
+from .admin_config_models import AdminConfigSourceResponse
+
 _ENV_ASSIGNMENT_RE = re.compile(r"^([A-Z][A-Z0-9_]*)\s*=\s*(.*)$")
-
-
-def _admin_config_contracts():
-    return importlib.import_module("focus_agent.api.contract_models.admin_config")
 
 
 def _write_local_env_updates(path: Path, updates: dict[str, object | None]) -> None:
@@ -57,9 +52,27 @@ def _format_env_value(value: object) -> str:
 
 def _write_text_atomic(path: Path, content: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp_path = path.with_name(f".{path.name}.tmp")
-    tmp_path.write_text(content, encoding="utf-8")
-    tmp_path.replace(path)
+    tmp_path: str | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=path.parent,
+            prefix=f".{path.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as handle:
+            tmp_path = handle.name
+            handle.write(content)
+            handle.flush()
+        os.replace(tmp_path, path)
+        tmp_path = None
+    finally:
+        if tmp_path is not None:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
 
 
 def _settings_env(settings: Any) -> dict[str, str]:
@@ -102,8 +115,7 @@ def _local_env_path(settings: Any) -> Path:
 
 
 def _source_response(path: Path) -> AdminConfigSourceResponse:
-    contracts = _admin_config_contracts()
-    return contracts.AdminConfigSourceResponse(
+    return AdminConfigSourceResponse(
         path=str(path),
         exists=path.exists(),
         writable=_path_writable(path),

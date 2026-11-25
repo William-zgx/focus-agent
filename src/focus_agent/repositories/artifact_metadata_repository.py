@@ -5,10 +5,9 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
-import psycopg
-from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
+from ._postgres_base import PostgresMixin
 from .postgres_schema import ensure_app_postgres_schema_on_connection
 
 
@@ -23,12 +22,9 @@ class ArtifactMetadataRecord:
     updated_at: datetime
 
 
-class ArtifactMetadataRepository:
-    def __init__(self, database_uri: str):
-        self.database_uri = database_uri
-
+class ArtifactMetadataRepository(PostgresMixin):
     def setup(self) -> None:
-        with psycopg.connect(self.database_uri) as conn:
+        with self._connection() as conn:
             ensure_app_postgres_schema_on_connection(conn)
 
     def upsert_from_file(
@@ -47,8 +43,8 @@ class ArtifactMetadataRepository:
         internal_artifact_id = str(uuid.uuid5(uuid.NAMESPACE_URL, relative_path))
         path_text = str(file_path)
 
-        with psycopg.connect(self.database_uri) as conn:
-            with conn.cursor(row_factory=dict_row) as cur:
+        with self._connection(dict_row=True) as conn:
+            with conn.cursor() as cur:
                 cur.execute(
                     """
                     INSERT INTO focus_artifacts (
@@ -140,15 +136,15 @@ class ArtifactMetadataRepository:
             query += " LIMIT %(limit)s"
             params["limit"] = limit
 
-        with psycopg.connect(self.database_uri) as conn:
-            with conn.cursor(row_factory=dict_row) as cur:
+        with self._connection(dict_row=True) as conn:
+            with conn.cursor() as cur:
                 cur.execute(query, params)
                 rows = cur.fetchall()
         return [self._row_to_record(row) for row in rows]
 
     def get_by_artifact_id(self, artifact_id: str) -> ArtifactMetadataRecord | None:
-        with psycopg.connect(self.database_uri) as conn:
-            with conn.cursor(row_factory=dict_row) as cur:
+        with self._connection(dict_row=True) as conn:
+            with conn.cursor() as cur:
                 cur.execute(
                     """
                     SELECT

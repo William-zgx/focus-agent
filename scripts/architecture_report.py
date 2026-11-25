@@ -79,6 +79,11 @@ PYTHON_IMPORT_RULES: tuple[ImportBoundaryRule, ...] = (
         "repository adapters must not depend on API or application services",
     ),
     ImportBoundaryRule(
+        "src/focus_agent/services",
+        ("api", "focus_agent.api"),
+        "application services must not depend on API transport or contract adapters",
+    ),
+    ImportBoundaryRule(
         "src/focus_agent/services/chat",
         (".service", "focus_agent.services.chat.service"),
         "chat implementation modules must use dependencies directly, not the ChatService facade",
@@ -252,18 +257,96 @@ def collect_line_count_top(
     return sorted(items, key=lambda item: (-item["lines"], item["path"]))[:limit]
 
 
+def _resolve_relative_importlib_target(module_name: str, package: str) -> str | None:
+    level = len(module_name) - len(module_name.lstrip("."))
+    remainder = module_name[level:]
+    parts = [part for part in package.split(".") if part]
+    if level > 1:
+        trim = level - 1
+        parts = parts[:-trim] if trim < len(parts) else []
+    if remainder:
+        parts.append(remainder)
+    return ".".join(parts) if parts else None
+
+
+def _importlib_targets(
+    node: ast.Call,
+    *,
+    importlib_aliases: set[str],
+    import_module_aliases: set[str],
+) -> list[str]:
+    is_importlib_call = (
+        isinstance(node.func, ast.Attribute)
+        and node.func.attr == "import_module"
+        and isinstance(node.func.value, ast.Name)
+        and node.func.value.id in importlib_aliases
+    ) or (isinstance(node.func, ast.Name) and node.func.id in import_module_aliases)
+    if not is_importlib_call:
+        return []
+
+    name_arg: ast.expr | None = node.args[0] if node.args else None
+    package_arg: ast.expr | None = node.args[1] if len(node.args) >= 2 else None
+    for keyword in node.keywords:
+        if keyword.arg == "name":
+            name_arg = keyword.value
+        elif keyword.arg == "package":
+            package_arg = keyword.value
+
+    if not (isinstance(name_arg, ast.Constant) and isinstance(name_arg.value, str)):
+        return []
+    module_name = name_arg.value.strip()
+    if not module_name:
+        return []
+    targets = [module_name]
+    if (
+        module_name.startswith(".")
+        and isinstance(package_arg, ast.Constant)
+        and isinstance(package_arg.value, str)
+        and package_arg.value.strip()
+    ):
+        resolved = _resolve_relative_importlib_target(module_name, package_arg.value.strip())
+        if resolved and resolved != module_name:
+            targets.append(resolved)
+    return targets
+
+
 def _python_imports(path: Path, *, texts: dict[Path, str] | None = None) -> list[tuple[int, str]]:
     try:
         tree = ast.parse(_source_text(path, texts=texts))
     except SyntaxError as exc:
         return [(exc.lineno or 1, "<syntax-error>")]
+    nodes = list(ast.walk(tree))
+    importlib_aliases: set[str] = set()
+    import_module_aliases: set[str] = set()
+    for node in nodes:
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name == "importlib":
+                    importlib_aliases.add(alias.asname or "importlib")
+        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module == "importlib":
+            for alias in node.names:
+                if alias.name == "import_module":
+                    import_module_aliases.add(alias.asname or "import_module")
+
     imports: list[tuple[int, str]] = []
-    for node in ast.walk(tree):
+    for node in nodes:
         if isinstance(node, ast.Import):
             imports.extend((node.lineno, alias.name) for alias in node.names)
         elif isinstance(node, ast.ImportFrom):
+            prefix = "." * node.level
             if node.module:
-                imports.append((node.lineno, "." * node.level + node.module))
+                imports.append((node.lineno, prefix + node.module))
+            else:
+                imports.extend(
+                    (node.lineno, prefix + alias.name) for alias in node.names if alias.name != "*"
+                )
+        elif isinstance(node, ast.Call):
+            for target in _importlib_targets(
+                node,
+                importlib_aliases=importlib_aliases,
+                import_module_aliases=import_module_aliases,
+            ):
+                imports.append((node.lineno, target))
     return imports
 
 

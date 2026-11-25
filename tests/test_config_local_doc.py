@@ -249,6 +249,32 @@ def test_load_tool_catalog_document_reads_web_search_config(tmp_path):
     assert loaded.by_name["list_files"].default_max_results == 12
 
 
+def test_load_tool_catalog_document_preserves_productivity_tool_default_labels(tmp_path):
+    config_doc = tmp_path / "tools.toml"
+    config_doc.write_text(
+        "[notes_create]\nenabled = true\n",
+        encoding="utf-8",
+    )
+
+    loaded = load_tool_catalog_document(config_doc)
+    defaults = config_module.ToolCatalogConfig()
+
+    for tool_name in (
+        "notes_create",
+        "notes_search",
+        "notes_update",
+        "tasks_create",
+        "tasks_list",
+        "tasks_update",
+        "productivity_capture",
+    ):
+        loaded_tool = getattr(loaded, tool_name)
+        default_tool = getattr(defaults, tool_name)
+        assert loaded_tool.label == default_tool.label
+        assert loaded_tool.description == default_tool.description
+        assert loaded_tool.label != "Productivity"
+
+
 def test_load_tool_catalog_document_preserves_generic_tool_metadata_overlay(tmp_path):
     config_doc = tmp_path / "tools.toml"
     config_doc.write_text(

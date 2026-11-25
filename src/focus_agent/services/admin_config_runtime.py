@@ -3,6 +3,8 @@ from __future__ import annotations
 import importlib
 from typing import Any
 
+from focus_agent.capabilities.tool_registry import build_tool_registry
+
 
 def _admin_config_facade() -> Any:
     return importlib.import_module("focus_agent.services.admin_config")
@@ -45,7 +47,7 @@ def _reload_runtime_tool_registry(runtime: Any) -> dict[str, Any]:
         except Exception:
             pass
     try:
-        runtime.tool_registry = facade.build_tool_registry(
+        runtime.tool_registry = build_tool_registry(
             settings=runtime.settings,
             skill_registry=registry,
             store=getattr(runtime, "store", None),

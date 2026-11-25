@@ -290,3 +290,58 @@ def test_architecture_regression_gate_rejects_policy_overrides(capsys) -> None:
         assert payload["blocking"] is True
         assert payload["status"] == "invalid"
         assert override[0] in payload["error"]
+
+
+def test_architecture_report_catches_relative_bare_imports_importlib_and_services_to_api(
+    tmp_path: Path,
+) -> None:
+    _write(
+        tmp_path / "src/focus_agent/services/chat/bare_relative.py",
+        "from . import service\n",
+    )
+    _write(
+        tmp_path / "src/focus_agent/services/relative_api.py",
+        "from .. import api\n",
+    )
+    _write(
+        tmp_path / "src/focus_agent/services/static_api.py",
+        "from focus_agent.api.contract_models.admin_config import AdminConfigResponse\n",
+    )
+    _write(
+        tmp_path / "src/focus_agent/services/dynamic_importlib.py",
+        'import importlib\nmod = importlib.import_module("focus_agent.api.contract_models.admin_config")\n',
+    )
+    _write(
+        tmp_path / "src/focus_agent/services/dynamic_import_module.py",
+        'from importlib import import_module as load_mod\nload_mod("focus_agent.api.contracts")\n',
+    )
+    _write(
+        tmp_path / "src/focus_agent/services/clean.py",
+        "from .admin_config_models import AdminConfigResponse\n",
+    )
+
+    report = architecture_report.build_architecture_report(
+        root=tmp_path,
+        scan_paths=["src/focus_agent"],
+    )
+
+    issues_by_path = {item["path"]: item for item in report["import_boundary_issues"]}
+    assert set(issues_by_path) == {
+        "src/focus_agent/services/chat/bare_relative.py",
+        "src/focus_agent/services/relative_api.py",
+        "src/focus_agent/services/static_api.py",
+        "src/focus_agent/services/dynamic_importlib.py",
+        "src/focus_agent/services/dynamic_import_module.py",
+    }
+    assert issues_by_path["src/focus_agent/services/chat/bare_relative.py"]["import_name"] == (
+        ".service"
+    )
+    assert issues_by_path["src/focus_agent/services/relative_api.py"]["import_name"] == "..api"
+    assert (
+        issues_by_path["src/focus_agent/services/dynamic_importlib.py"]["import_name"]
+        == "focus_agent.api.contract_models.admin_config"
+    )
+    assert (
+        issues_by_path["src/focus_agent/services/dynamic_import_module.py"]["import_name"]
+        == "focus_agent.api.contracts"
+    )

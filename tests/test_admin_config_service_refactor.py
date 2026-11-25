@@ -49,7 +49,7 @@ def test_runtime_tool_reload_uses_admin_config_patch_seams(
         productivity_repository="productivity-repository",
     )
     monkeypatch.setattr(admin_config, "SkillRegistry", FakeRegistry)
-    monkeypatch.setattr(admin_config, "build_tool_registry", build_registry)
+    monkeypatch.setattr(admin_config_runtime, "build_tool_registry", build_registry)
 
     result = admin_config._reload_runtime_tool_registry(runtime)
 
