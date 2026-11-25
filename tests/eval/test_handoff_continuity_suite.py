@@ -317,6 +317,82 @@ def test_summary_fails_for_empty_or_failed_results(eval_runtime_factory):
     assert summarize_handoff_results([result])["passed"] is False
 
 
+def test_unexpected_operation_is_reported_in_operation_count_mismatches(eval_runtime_factory):
+    case = synthetic_handoff_cases()[0]
+    assert case.expected_operation_counts == {}
+    tool_emitted = False
+
+    def unexpected(_messages, allow_tools):
+        nonlocal tool_emitted
+        if allow_tools and not tool_emitted:
+            tool_emitted = True
+            return _tool_call("surprise_op", "v1")
+        return AIMessage(content="update_address already completed")
+
+    result = run_handoff_arm(
+        case,
+        "full_history",
+        runtime=eval_runtime_factory(script=unexpected),
+    )
+
+    assert result.passed is False
+    assert result.metrics["handoff_unexpected_operation_attempt_count"] == 1
+    assert result.metrics["handoff_operation_count_mismatches"] == {
+        "surprise_op@v1": {"expected": 0, "actual": 1}
+    }
+
+
+def test_recording_proxy_handles_tuple_sequences_attributes_and_empty_operations():
+    from focus_agent.eval.handoff import HandoffContinuityCase, _recording_operation_tool
+
+    class CustomModel:
+        model_name = "custom-proxy-model"
+
+        def invoke(self, _messages):
+            return AIMessage(content="tuple response")
+
+    recorder = _ModelCallRecorder(lambda *_args, **_kwargs: CustomModel())
+    proxy = recorder()
+    assert proxy.model_name == "custom-proxy-model"
+    response = proxy.invoke((HumanMessage(content="hello"),))
+    assert response.content == "tuple response"
+    assert recorder.prompt_chars == [len("hello")]
+
+    empty_case = HandoffContinuityCase(
+        id="empty-ops",
+        canonical_state={"messages": []},
+        continuation="continue",
+        narrative_summary="",
+        operations=(),
+        current_execution_version="v1",
+    )
+    tool_obj = _recording_operation_tool(HandoffEffectJournal(empty_case))
+    assert tool_obj.metadata["operation_id"] == ""
+
+
+def test_handoff_cli_redacts_secrets_recursively_across_report(monkeypatch):
+    script_path = Path(__file__).parents[2] / "scripts" / "handoff_continuity_eval.py"
+    monkeypatch.syspath_prepend(str(script_path.parent))
+    script = runpy.run_path(str(script_path))
+    secrets = ("sk-secret-token-123", "https://private.endpoint.example/v1")
+    report = {
+        "summary": {"note": f"url={secrets[1]}"},
+        "results": [
+            {
+                "answer": f"leaked {secrets[0]}",
+                "metrics": {"nested": [f"endpoint {secrets[1]}", {"k": secrets[0]}]},
+                "verdicts": [{"details": {"raw": secrets[0]}}],
+            }
+        ],
+    }
+
+    redacted = script["_redact_value"](report, secrets)
+    serialized = json.dumps(redacted)
+    assert secrets[0] not in serialized
+    assert secrets[1] not in serialized
+    assert "[redacted]" in serialized
+
+
 def main() -> int:
     results = []
     for case in synthetic_handoff_cases():

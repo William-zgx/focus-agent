@@ -79,13 +79,16 @@ def main() -> int:
             "provider_error_count": sum(bool(result.error) for result in results),
         }
     )
-    report = {
-        "summary": summary,
-        "results": [result.to_dict() for result in results],
-        "privacy": "Synthetic fixtures only; no user records, endpoint, or credentials are exported.",
-    }
+    report = _redact_value(
+        {
+            "summary": summary,
+            "results": [result.to_dict() for result in results],
+            "privacy": "Synthetic fixtures only; no user records, endpoint, or credentials are exported.",
+        },
+        _provider_secrets(),
+    )
     write_json_report(args.report_json, report)
-    print(json.dumps(summary, ensure_ascii=False, indent=2))
+    print(json.dumps(report["summary"], ensure_ascii=False, indent=2))
     if summary["provider_error_count"]:
         return 2
     return 0 if summary["passed"] else 1
@@ -116,23 +119,47 @@ def _anthropic_factory(args: argparse.Namespace) -> Any:
     return factory
 
 
+def _provider_secrets() -> tuple[str, ...]:
+    return tuple(
+        secret
+        for secret in (
+            os.environ.get("ANTHROPIC_API_KEY"),
+            os.environ.get("ANTHROPIC_AUTH_TOKEN"),
+            os.environ.get("ANTHROPIC_BASE_URL"),
+        )
+        if secret
+    )
+
+
+def _redact_string(value: str, secrets: tuple[str, ...], *, max_chars: int | None = None) -> str:
+    for secret in secrets:
+        value = value.replace(secret, "[redacted]")
+    return value if max_chars is None else value[:max_chars]
+
+
+def _redact_value(value: Any, secrets: tuple[str, ...]) -> Any:
+    if not secrets:
+        return value
+    if isinstance(value, str):
+        return _redact_string(value, secrets)
+    if isinstance(value, dict):
+        return {
+            _redact_string(key, secrets) if isinstance(key, str) else key: _redact_value(
+                item, secrets
+            )
+            for key, item in value.items()
+        }
+    if isinstance(value, (list, tuple)):
+        return [_redact_value(item, secrets) for item in value]
+    return value
+
+
 def _redact_provider_details(result: Any) -> None:
-    secrets = [
-        os.environ.get("ANTHROPIC_API_KEY"),
-        os.environ.get("ANTHROPIC_AUTH_TOKEN"),
-        os.environ.get("ANTHROPIC_BASE_URL"),
-    ]
-
-    def clean(value: str | None) -> str | None:
-        if value is None:
-            return None
-        for secret in filter(None, secrets):
-            value = value.replace(secret, "[redacted]")
-        return value[:4000]
-
-    result.error = clean(result.error)
+    secrets = _provider_secrets()
+    if result.error is not None:
+        result.error = _redact_string(str(result.error), secrets, max_chars=4000)
     for verdict in result.verdicts:
-        verdict.reasoning = clean(verdict.reasoning) or ""
+        verdict.reasoning = _redact_string(str(verdict.reasoning or ""), secrets, max_chars=4000)
 
 
 def _csv(value: str | None) -> list[str]:

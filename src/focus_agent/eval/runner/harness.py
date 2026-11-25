@@ -20,7 +20,6 @@ from focus_agent.capabilities import build_tool_registry
 from focus_agent.capabilities.tool_registry import ToolRegistry
 from focus_agent.config import Settings
 from focus_agent.core.request_context import RequestContext
-from focus_agent.core.token_usage import message_token_usage
 from focus_agent.engine.graph_builder import build_graph
 from focus_agent.eval.oracle_evidence import has_invalid_environment, run_oracle_evidence
 from focus_agent.observability.trajectory import extract_trajectory_steps
@@ -28,11 +27,12 @@ from focus_agent.skills import SkillRegistry
 
 from ..judges import EnvironmentJudge, LLMJudge, RuleJudge, TrajectoryJudge
 from ..schema import EvalCase, EvalResult, JudgeVerdict, TrajectoryStep
-
-# The graph builder caches model instances internally; when we monkey-patch
-# `create_chat_model` we must serialize graph construction across threads so
-# different fake models don't stomp each other.
-_BUILD_LOCK = threading.Lock()
+from .metrics import (
+    _build_metrics,
+    _evaluate_case_acceptance,
+    _failure_metrics,
+    _finite_number,  # noqa: F401
+)
 
 
 @dataclass(slots=True)
@@ -129,51 +129,50 @@ def _run_case_inner(
 ) -> EvalResult:
     started = time.perf_counter()
     try:
-        with _model_factory_patch(runtime.model_factory):
-            graph = _build_isolated_graph(runtime)
-            context = RequestContext(
-                user_id=f"eval-{case.id}",
-                root_thread_id=f"eval-thread-{case.id}",
-                scene=case.scene,
-                skill_hints=tuple(case.skill_hints),
-            )
-            # Tool observation reads/writes require the trusted LangGraph thread scope.
-            invoke_config = {"configurable": {"thread_id": context.root_thread_id}}
-            if case.setup:
-                for turn in case.setup:
-                    graph.invoke(
-                        {
-                            "messages": [HumanMessage(content=turn.get("user", ""))],
-                            "task_brief": (turn.get("user") or "")[:200],
-                            "selected_model": runtime.settings.model,
-                        },
-                        config=invoke_config,
-                        context=context,
-                        version="v2",
-                    )
-
-            user_message = (case.input.get("user_message") or "").strip()
-            payload: dict[str, Any] = {
-                "messages": [HumanMessage(content=user_message)],
-                "task_brief": user_message[:200],
-                "selected_model": runtime.settings.model,
-            }
-            if case.agent_topology:
-                payload.update(_topology_initial_state(case.agent_topology))
-            initial_state = case.input.get("initial_state") or {}
-            if isinstance(initial_state, dict):
-                payload.update(initial_state)
-            if case.prompt_id:
-                payload.setdefault(
-                    "prompt_registry",
+        graph = _build_isolated_graph(runtime)
+        context = RequestContext(
+            user_id=f"eval-{case.id}",
+            root_thread_id=f"eval-thread-{case.id}",
+            scene=case.scene,
+            skill_hints=tuple(case.skill_hints),
+        )
+        # Tool observation reads/writes require the trusted LangGraph thread scope.
+        invoke_config = {"configurable": {"thread_id": context.root_thread_id}}
+        if case.setup:
+            for turn in case.setup:
+                graph.invoke(
                     {
-                        "prompt_id": case.prompt_id,
-                        "prompt_version": case.prompt_version or "latest",
+                        "messages": [HumanMessage(content=turn.get("user", ""))],
+                        "task_brief": (turn.get("user") or "")[:200],
+                        "selected_model": runtime.settings.model,
                     },
+                    config=invoke_config,
+                    context=context,
+                    version="v2",
                 )
-            before_state = dict(payload)
 
-            result = graph.invoke(payload, config=invoke_config, context=context, version="v2")
+        user_message = (case.input.get("user_message") or "").strip()
+        payload: dict[str, Any] = {
+            "messages": [HumanMessage(content=user_message)],
+            "task_brief": user_message[:200],
+            "selected_model": runtime.settings.model,
+        }
+        if case.agent_topology:
+            payload.update(_topology_initial_state(case.agent_topology))
+        initial_state = case.input.get("initial_state") or {}
+        if isinstance(initial_state, dict):
+            payload.update(initial_state)
+        if case.prompt_id:
+            payload.setdefault(
+                "prompt_registry",
+                {
+                    "prompt_id": case.prompt_id,
+                    "prompt_version": case.prompt_version or "latest",
+                },
+            )
+        before_state = dict(payload)
+
+        result = graph.invoke(payload, config=invoke_config, context=context, version="v2")
         state = _state_from_result(result)
         answer = _last_ai_text(state.get("messages", []))
         trajectory = _extract_trajectory(state.get("messages", []))
@@ -223,39 +222,17 @@ def _run_case_inner(
             tags=list(case.tags),
         )
     except Exception as exc:  # noqa: BLE001
-        latency_ms = (time.perf_counter() - started) * 1000.0
-        result_case_id = _result_case_id(
-            case.id,
-            model_label=model_label,
-            attempt=attempt,
-            attempts=attempts,
-        )
-        metrics = _failure_metrics(
+        return _failure_result(
             case=case,
             runtime=runtime,
-            latency_ms=latency_ms,
+            latency_ms=(time.perf_counter() - started) * 1000.0,
+            reasoning=f"runtime error: {exc!r}",
+            error=repr(exc),
             model_label=model_label,
-            model_name=model_name or runtime.settings.model,
-            base_case_id=base_case_id or case.id,
+            model_name=model_name,
+            base_case_id=base_case_id,
             attempt=attempt,
             attempts=attempts,
-        )
-        return EvalResult(
-            case_id=result_case_id,
-            passed=False,
-            answer="",
-            verdicts=[
-                JudgeVerdict(
-                    kind="harness",
-                    passed=False,
-                    reasoning=f"runtime error: {exc!r}",
-                    confidence=1.0,
-                )
-            ],
-            trajectory=[],
-            metrics=metrics,
-            error=repr(exc),
-            tags=list(case.tags),
         )
 
 
@@ -297,42 +274,73 @@ def _run_case_with_timeout(
     try:
         return results.get(timeout=timeout_s)
     except queue.Empty:
-        latency_ms = (time.perf_counter() - started) * 1000.0
-        result_case_id = _result_case_id(
+        message = f"case timed out after {timeout_s:g}s"
+        return _failure_result(
+            case=case,
+            runtime=runtime,
+            latency_ms=(time.perf_counter() - started) * 1000.0,
+            reasoning=message,
+            error=message,
+            model_label=model_label,
+            model_name=model_name,
+            base_case_id=base_case_id,
+            attempt=attempt,
+            attempts=attempts,
+            verdict_details={"timeout_s": timeout_s},
+            extra_metrics={"timeout_s": timeout_s},
+        )
+
+
+def _failure_result(
+    *,
+    case: EvalCase,
+    runtime: EvalRuntime,
+    latency_ms: float,
+    reasoning: str,
+    error: str,
+    model_label: str | None,
+    model_name: str | None,
+    base_case_id: str | None,
+    attempt: int,
+    attempts: int,
+    verdict_details: Mapping[str, Any] | None = None,
+    extra_metrics: Mapping[str, Any] | None = None,
+) -> EvalResult:
+    metrics = _failure_metrics(
+        case=case,
+        runtime=runtime,
+        latency_ms=latency_ms,
+        model_label=model_label,
+        model_name=model_name or runtime.settings.model,
+        base_case_id=base_case_id or case.id,
+        attempt=attempt,
+        attempts=attempts,
+    )
+    if extra_metrics:
+        metrics.update(extra_metrics)
+    return EvalResult(
+        case_id=_result_case_id(
             case.id,
             model_label=model_label,
             attempt=attempt,
             attempts=attempts,
-        )
-        metrics = _failure_metrics(
-            case=case,
-            runtime=runtime,
-            latency_ms=latency_ms,
-            model_label=model_label,
-            model_name=model_name or runtime.settings.model,
-            base_case_id=base_case_id or case.id,
-            attempt=attempt,
-            attempts=attempts,
-        )
-        metrics["timeout_s"] = timeout_s
-        return EvalResult(
-            case_id=result_case_id,
-            passed=False,
-            answer="",
-            verdicts=[
-                JudgeVerdict(
-                    kind="harness",
-                    passed=False,
-                    reasoning=f"case timed out after {timeout_s:g}s",
-                    confidence=1.0,
-                    details={"timeout_s": timeout_s},
-                )
-            ],
-            trajectory=[],
-            metrics=metrics,
-            error=f"case timed out after {timeout_s:g}s",
-            tags=list(case.tags),
-        )
+        ),
+        passed=False,
+        answer="",
+        verdicts=[
+            JudgeVerdict(
+                kind="harness",
+                passed=False,
+                reasoning=reasoning,
+                confidence=1.0,
+                details=dict(verdict_details or {}),
+            )
+        ],
+        trajectory=[],
+        metrics=metrics,
+        error=error,
+        tags=list(case.tags),
+    )
 
 
 def _build_isolated_graph(runtime: EvalRuntime) -> Any:
@@ -340,41 +348,8 @@ def _build_isolated_graph(runtime: EvalRuntime) -> Any:
     return build_graph(
         settings=runtime.settings,
         tool_registry=runtime.tool_registry,
+        chat_model_factory=runtime.model_factory,
     )
-
-
-class _model_factory_patch:  # noqa: N801 - context-manager style, lowercase on purpose
-    """Temporarily swap `graph_builder.create_chat_model` for a fake factory.
-
-    Must wrap the entire graph.invoke() call: model instantiation happens
-    lazily inside graph nodes, not at build time. Serialized across threads
-    by `_BUILD_LOCK` because the module attribute is process-global.
-    """
-
-    def __init__(self, factory: Callable[..., Any] | None):
-        self.factory = factory
-        self._original: Any = None
-        self._locked = False
-
-    def __enter__(self):
-        if self.factory is None:
-            return self
-        _BUILD_LOCK.acquire()
-        self._locked = True
-        from focus_agent.engine import graph_builder as _gb
-
-        self._original = _gb.create_chat_model
-        _gb.create_chat_model = self.factory
-        return self
-
-    def __exit__(self, exc_type, exc, tb):
-        if self._locked:
-            from focus_agent.engine import graph_builder as _gb
-
-            _gb.create_chat_model = self._original
-            _BUILD_LOCK.release()
-            self._locked = False
-        return False
 
 
 def _state_from_result(result: Any) -> dict[str, Any]:
@@ -445,254 +420,6 @@ def _run_judges(
     return verdicts
 
 
-def _build_metrics(
-    *,
-    case: EvalCase,
-    state: dict[str, Any],
-    trajectory: list[TrajectoryStep],
-    latency_ms: float,
-    runtime: EvalRuntime,
-    verdicts: list[JudgeVerdict],
-    model_label: str | None,
-    model_name: str,
-    base_case_id: str,
-    attempt: int,
-    attempts: int,
-) -> dict[str, Any]:
-    llm_calls = int(state.get("llm_calls") or 0)
-    tool_calls = len(trajectory)
-    # Token accounting is only authoritative when the provider reports both
-    # prompt and completion usage. Missing usage must not become a fake $0.
-    input_tokens = 0
-    output_tokens = 0
-    usage_messages = 0
-    messages = state.get("messages", []) or []
-    ai_messages = sum(isinstance(msg, AIMessage) for msg in messages)
-    for msg in messages:
-        usage = message_token_usage(msg)
-        if usage is not None and _has_complete_usage(msg):
-            input_tokens += int(usage.get("input_tokens", 0) or 0)
-            output_tokens += int(usage.get("output_tokens", 0) or 0)
-            usage_messages += 1
-
-    prices_configured = (
-        runtime.cost_per_1k_input is not None and runtime.cost_per_1k_output is not None
-    )
-    usage_complete = bool(usage_messages and usage_messages >= max(llm_calls, ai_messages))
-    cost_known = usage_complete and prices_configured
-    cost_usd = (
-        input_tokens / 1000.0 * float(runtime.cost_per_1k_input)
-        + output_tokens / 1000.0 * float(runtime.cost_per_1k_output)
-        if cost_known
-        else None
-    )
-    runtime_kind = _runtime_kind(runtime)
-    is_harness_stability = "harness" in case.tags and "stability" in case.tags
-    cache_hits = sum(1 for step in trajectory if step.cache_hit)
-    fallback_uses = sum(1 for step in trajectory if step.fallback_used)
-    parallel_tool_calls = sum(1 for step in trajectory if (step.parallel_batch_size or 0) > 1)
-    role_hits = _delegation_role_hits(trajectory)
-    handoff_hits = _handoff_hits(trajectory)
-    critic_gate_hits = _critic_gate_hits(state, trajectory)
-    environment_failures = sum(
-        len(verdict.details.get("failures", []))
-        for verdict in verdicts
-        if verdict.kind == "environment"
-    )
-    metrics = {
-        "latency_ms": latency_ms,
-        "tool_calls": tool_calls,
-        "llm_calls": llm_calls,
-        "input_tokens": input_tokens if usage_complete else None,
-        "output_tokens": output_tokens if usage_complete else None,
-        "cost_usd": cost_usd,
-        "cost_status": "measured" if cost_known else "unknown",
-        "cost_unknown_reason": (
-            None
-            if cost_known
-            else "usage_metadata_missing"
-            if not usage_messages
-            else "usage_metadata_incomplete"
-            if not usage_complete
-            else "price_missing"
-        ),
-        "usage_messages": usage_messages,
-        "runtime_kind": runtime_kind,
-        "provider_evaluation": runtime_kind == "provider",
-        "model_quality_evidence": runtime_kind == "provider" and not is_harness_stability,
-        "eval_layer": (
-            "harness_stability"
-            if is_harness_stability
-            else "model_quality"
-            if runtime_kind == "provider"
-            else "fake_runtime"
-        ),
-        "acceptance_policy": dict(case.acceptance or {}),
-        "cache_hits": cache_hits,
-        "fallback_uses": fallback_uses,
-        "parallel_tool_calls": parallel_tool_calls,
-        "delegation_role_hits": role_hits,
-        "handoff_hits": handoff_hits,
-        "critic_gate_hits": critic_gate_hits,
-        "environment_assertions_failed": environment_failures,
-        "model_label": model_label,
-        "model": model_name,
-        "base_case_id": base_case_id,
-        "attempt": attempt,
-        "attempts": attempts,
-        "capability": case.capability,
-        "risk_level": case.risk_level,
-    }
-    metrics["acceptance"] = _initial_acceptance_checks(case.acceptance, metrics)
-    return metrics
-
-
-def _runtime_kind(runtime: EvalRuntime) -> str:
-    configured = str(runtime.runtime_kind or "").strip().lower()
-    if configured in {"fake", "provider"}:
-        return configured
-    return "fake" if runtime.model_factory is not None else "provider"
-
-
-def _has_complete_usage(message: Any) -> bool:
-    input_keys = {"input_tokens", "prompt_tokens", "prompt_token_count"}
-    output_keys = {"output_tokens", "completion_tokens", "completion_token_count"}
-    seen_keys: set[str] = set()
-    for payload in _usage_payloads(message):
-        seen_keys.update(payload)
-    return bool(seen_keys & input_keys and seen_keys & output_keys)
-
-
-def _usage_payloads(message: Any) -> list[dict[str, Any]]:
-    payloads: list[dict[str, Any]] = []
-    for value in (
-        getattr(message, "usage_metadata", None),
-        getattr(message, "response_metadata", None),
-        getattr(message, "additional_kwargs", None),
-    ):
-        if not isinstance(value, Mapping):
-            continue
-        payloads.append(dict(value))
-        for key in ("token_usage", "usage", "usage_metadata"):
-            nested = value.get(key)
-            if isinstance(nested, Mapping):
-                payloads.append(dict(nested))
-    return payloads
-
-
-def _finite_number(value: Any) -> float | None:
-    try:
-        number = float(value)
-    except (TypeError, ValueError):
-        return None
-    return number if number == number and abs(number) != float("inf") else None
-
-
-def _initial_acceptance_checks(
-    acceptance: Mapping[str, Any] | None,
-    metrics: Mapping[str, Any],
-) -> dict[str, dict[str, Any]]:
-    checks: dict[str, dict[str, Any]] = {}
-    for key, raw_threshold in dict(acceptance or {}).items():
-        if key not in {"max_cost_usd", "max_p95_latency_ms", "min_success_rate"}:
-            continue
-        threshold = _finite_number(raw_threshold)
-        check: dict[str, Any] = {"threshold": raw_threshold}
-        if threshold is None:
-            check.update({"status": "invalid", "reason": "threshold_not_numeric"})
-        elif key == "max_cost_usd":
-            actual = metrics.get("cost_usd")
-            check["actual"] = actual
-            if actual is None:
-                check.update({"status": "unknown", "reason": metrics.get("cost_unknown_reason")})
-            else:
-                check["status"] = "pass" if float(actual) <= threshold else "fail"
-        else:
-            check.update({"status": "deferred", "scope": "suite"})
-        checks[key] = check
-    return checks
-
-
-def _evaluate_case_acceptance(
-    *,
-    case: EvalCase,
-    metrics: dict[str, Any],
-) -> JudgeVerdict | None:
-    checks = dict(metrics.get("acceptance") or {})
-    cost_check = checks.get("max_cost_usd")
-    if not isinstance(cost_check, dict):
-        return None
-    status = str(cost_check.get("status") or "unknown")
-    passed = status == "pass"
-    if status == "unknown":
-        reason = "max_cost_usd cannot be verified: billing evidence is unknown"
-    elif status == "invalid":
-        reason = "max_cost_usd threshold is invalid"
-    elif status == "fail":
-        reason = (
-            f"cost_usd={cost_check.get('actual')} exceeded "
-            f"max_cost_usd={cost_check.get('threshold')}"
-        )
-    else:
-        reason = "case acceptance checks passed"
-    return JudgeVerdict(
-        kind="acceptance",
-        passed=passed,
-        reasoning=reason,
-        confidence=1.0,
-        details={
-            "scope": "case",
-            "checks": checks,
-            "runtime_kind": metrics.get("runtime_kind"),
-            "provider_evaluation": metrics.get("provider_evaluation", False),
-        },
-    )
-
-
-def _failure_metrics(
-    *,
-    case: EvalCase,
-    runtime: EvalRuntime,
-    latency_ms: float | None,
-    model_label: str | None,
-    model_name: str,
-    base_case_id: str,
-    attempt: int,
-    attempts: int,
-) -> dict[str, Any]:
-    metrics: dict[str, Any] = {
-        "latency_ms": latency_ms,
-        "tool_calls": 0,
-        "llm_calls": 0,
-        "input_tokens": None,
-        "output_tokens": None,
-        "cost_usd": None,
-        "cost_status": "unknown",
-        "cost_unknown_reason": "runtime_failed",
-        "usage_messages": 0,
-        "runtime_kind": _runtime_kind(runtime),
-        "provider_evaluation": _runtime_kind(runtime) == "provider",
-        "model_quality_evidence": False,
-        "eval_layer": (
-            "harness_stability"
-            if "harness" in case.tags and "stability" in case.tags
-            else "model_quality"
-            if _runtime_kind(runtime) == "provider"
-            else "fake_runtime"
-        ),
-        "acceptance_policy": dict(case.acceptance or {}),
-        "model_label": model_label,
-        "model": model_name,
-        "base_case_id": base_case_id,
-        "attempt": attempt,
-        "attempts": attempts,
-        "capability": case.capability,
-        "risk_level": case.risk_level,
-    }
-    metrics["acceptance"] = _initial_acceptance_checks(case.acceptance, metrics)
-    return metrics
-
-
 def _has_trajectory_expectations(expected: dict[str, Any]) -> bool:
     keys = {
         "optimal_tool_sequence",
@@ -742,36 +469,3 @@ def _topology_initial_state(topology: dict[str, Any]) -> dict[str, Any]:
     if topology.get("handoff_required"):
         payload.setdefault("agent_governance_requirements", {})["handoff_required"] = True
     return payload
-
-
-def _delegation_role_hits(trajectory: list[TrajectoryStep]) -> int:
-    roles: set[str] = set()
-    for step in trajectory:
-        for key in ("role", "agent_role", "branch_role"):
-            value = step.args.get(key) or step.runtime.get(key)
-            if value:
-                roles.add(str(value))
-    return len(roles)
-
-
-def _handoff_hits(trajectory: list[TrajectoryStep]) -> int:
-    hits = 0
-    for step in trajectory:
-        runtime = step.runtime or {}
-        if runtime.get("handoff_to") or runtime.get("handoff_from"):
-            hits += 1
-        if step.args.get("handoff_to") or step.args.get("handoff_from"):
-            hits += 1
-    return hits
-
-
-def _critic_gate_hits(state: dict[str, Any], trajectory: list[TrajectoryStep]) -> int:
-    hits = 0
-    records = state.get("agent_review_queue") or state.get("critic_gate_records") or []
-    if isinstance(records, list):
-        hits += len(records)
-    for step in trajectory:
-        role = step.args.get("role") or step.runtime.get("role") or step.runtime.get("branch_role")
-        if str(role or "").lower() == "critic":
-            hits += 1
-    return hits
