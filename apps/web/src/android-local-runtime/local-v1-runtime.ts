@@ -1,5 +1,16 @@
+import { handleAgent } from "./agent-runtime";
+import { handleAuth, handleConversations } from "./auth-conversation-runtime";
 import { errorResponse, jsonResponse } from "./helpers";
 import type { LocalFocusAgentRuntime } from "./local-focus-agent-runtime";
+import {
+	handleMemory,
+	handleObservability,
+} from "./memory-observability-runtime";
+import {
+	handleBranchDecisions,
+	handleBranches,
+	handleThreads,
+} from "./thread-branch-routes";
 
 export async function handleLocalV1(
 	runtime: LocalFocusAgentRuntime,
@@ -10,31 +21,38 @@ export async function handleLocalV1(
 ): Promise<Response> {
 	const [resource] = segments;
 	if (resource === "auth") {
-		return runtime.handleAuth(method, segments.slice(1), init);
+		return handleAuth(runtime, method, segments.slice(1), init);
 	}
 	if (resource === "models" && method === "GET") {
 		return jsonResponse(runtime.modelsResponse());
 	}
 	if (resource === "branch-decisions") {
-		return runtime.handleBranchDecisions(method, segments.slice(1));
+		return handleBranchDecisions(runtime, method, segments.slice(1));
 	}
 	if (resource === "conversations") {
-		return runtime.handleConversations(method, segments.slice(1), init);
+		return handleConversations(runtime, method, segments.slice(1), init);
 	}
 	if (resource === "threads") {
-		return runtime.handleThreads(method, segments.slice(1), searchParams, init);
+		return handleThreads(
+			runtime,
+			method,
+			segments.slice(1),
+			searchParams,
+			init,
+		);
 	}
 	if (resource === "branches") {
-		return runtime.handleBranches(method, segments.slice(1), init);
+		return handleBranches(runtime, method, segments.slice(1), init);
 	}
 	if (resource === "agent") {
-		return runtime.handleAgent(method, segments.slice(1), searchParams, init);
+		return handleAgent(runtime, method, segments.slice(1), searchParams, init);
 	}
 	if (resource === "memory") {
-		return runtime.handleMemory(method, segments.slice(1), searchParams, init);
+		return handleMemory(runtime, method, segments.slice(1), searchParams, init);
 	}
 	if (resource === "observability") {
-		return runtime.handleObservability(
+		return handleObservability(
+			runtime,
 			method,
 			segments.slice(1),
 			searchParams,

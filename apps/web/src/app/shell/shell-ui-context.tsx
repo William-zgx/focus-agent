@@ -1,6 +1,7 @@
 import {
 	createContext,
 	type PropsWithChildren,
+	useCallback,
 	useContext,
 	useEffect,
 	useMemo,
@@ -49,6 +50,7 @@ interface ShellUiContextValue {
 	}) => Promise<void>;
 	isCreatingBranch: boolean;
 	mergeProposalGeneration: Record<string, MergeProposalGenerationState>;
+	clearMergeProposalState: (threadId: string) => void;
 	markMergeProposalPreparing: (threadId: string) => void;
 	markMergeProposalReady: (threadId: string) => void;
 	markMergeProposalFailed: (threadId: string, error: string) => void;
@@ -100,22 +102,22 @@ export function useTransientShellStatus(
 		};
 	}, []);
 
-	function setShellStatus(
-		next: ShellStatus | null,
-		options?: { autoClearMs?: number },
-	) {
-		if (clearTimerRef.current !== null) {
-			window.clearTimeout(clearTimerRef.current);
-			clearTimerRef.current = null;
-		}
-		setStatus(next);
-		if (next && options?.autoClearMs) {
-			clearTimerRef.current = window.setTimeout(() => {
-				setStatus(null);
+	const setShellStatus = useCallback(
+		(next: ShellStatus | null, options?: { autoClearMs?: number }) => {
+			if (clearTimerRef.current !== null) {
+				window.clearTimeout(clearTimerRef.current);
 				clearTimerRef.current = null;
-			}, options.autoClearMs);
-		}
-	}
+			}
+			setStatus(next);
+			if (next && options?.autoClearMs) {
+				clearTimerRef.current = window.setTimeout(() => {
+					setStatus(null);
+					clearTimerRef.current = null;
+				}, options.autoClearMs);
+			}
+		},
+		[],
+	);
 
 	return [status, setShellStatus];
 }

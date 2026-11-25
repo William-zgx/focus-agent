@@ -2,6 +2,7 @@ import {
 	type PropsWithChildren,
 	useCallback,
 	useEffect,
+	useMemo,
 	useState,
 } from "react";
 import { useNavigate } from "@tanstack/react-router";
@@ -100,6 +101,7 @@ export function AppShell({ children }: PropsWithChildren) {
 	} = useShellTooltipState();
 	const {
 		mergeProposalGeneration,
+		clearMergeProposalState,
 		markMergeProposalPreparing,
 		markMergeProposalReady,
 		markMergeProposalFailed,
@@ -180,26 +182,35 @@ export function AppShell({ children }: PropsWithChildren) {
 			? "收起侧栏"
 			: "Collapse sidebar";
 
-	async function createBranch(options?: {
-		parentThreadId?: string;
-		goalDraft?: string;
-		forkAtMessageId?: string;
-	}) {
-		const parentThreadId = options?.parentThreadId ?? threadId ?? null;
-		if (!conversationId || !parentThreadId || branchCreateBusy) return;
-		const parentLabel =
-			findNode(branchTreeData?.root, parentThreadId)?.branch_name ||
-			(parentThreadId === threadId
-				? activeThreadState?.branch_meta?.branch_name
-				: undefined);
-		setForkError(null);
-		setForkRequest({
-			parentThreadId,
-			parentLabel,
-			goalDraft: options?.goalDraft,
-			forkAtMessageId: options?.forkAtMessageId,
-		});
-	}
+	const createBranch = useCallback(
+		async (options?: {
+			parentThreadId?: string;
+			goalDraft?: string;
+			forkAtMessageId?: string;
+		}) => {
+			const parentThreadId = options?.parentThreadId ?? threadId ?? null;
+			if (!conversationId || !parentThreadId || branchCreateBusy) return;
+			const parentLabel =
+				findNode(branchTreeData?.root, parentThreadId)?.branch_name ||
+				(parentThreadId === threadId
+					? activeThreadState?.branch_meta?.branch_name
+					: undefined);
+			setForkError(null);
+			setForkRequest({
+				parentThreadId,
+				parentLabel,
+				goalDraft: options?.goalDraft,
+				forkAtMessageId: options?.forkAtMessageId,
+			});
+		},
+		[
+			activeThreadState?.branch_meta?.branch_name,
+			branchCreateBusy,
+			branchTreeData?.root,
+			conversationId,
+			threadId,
+		],
+	);
 
 	const closeForkDialog = useCallback(() => {
 		setForkRequest(null);
@@ -267,27 +278,49 @@ export function AppShell({ children }: PropsWithChildren) {
 		void closeMergeReviewModal();
 	}, [closeMergeReviewModal]);
 
+	const shellUiValue = useMemo(
+		() => ({
+			languagePreference,
+			themePreference,
+			colorPreference,
+			setLanguagePreference,
+			setThemePreference,
+			setColorPreference,
+			shellStatus,
+			setShellStatus,
+			createBranch,
+			isCreatingBranch: branchCreateBusy,
+			mergeProposalGeneration,
+			clearMergeProposalState,
+			markMergeProposalPreparing,
+			markMergeProposalReady,
+			markMergeProposalFailed,
+			isMergeProposalPreparing,
+			getMergeProposalError,
+		}),
+		[
+			languagePreference,
+			themePreference,
+			colorPreference,
+			setLanguagePreference,
+			setThemePreference,
+			setColorPreference,
+			shellStatus,
+			setShellStatus,
+			createBranch,
+			branchCreateBusy,
+			mergeProposalGeneration,
+			clearMergeProposalState,
+			markMergeProposalPreparing,
+			markMergeProposalReady,
+			markMergeProposalFailed,
+			isMergeProposalPreparing,
+			getMergeProposalError,
+		],
+	);
+
 	return (
-		<ShellUiProvider
-			value={{
-				languagePreference,
-				themePreference,
-				colorPreference,
-				setLanguagePreference,
-				setThemePreference,
-				setColorPreference,
-				shellStatus,
-				setShellStatus,
-				createBranch,
-				isCreatingBranch: branchCreateBusy,
-				mergeProposalGeneration,
-				markMergeProposalPreparing,
-				markMergeProposalReady,
-				markMergeProposalFailed,
-				isMergeProposalPreparing,
-				getMergeProposalError,
-			}}
-		>
+		<ShellUiProvider value={shellUiValue}>
 			<div
 				className={`fa-app-shell is-${shellMode}-shell ${shellSidebarCollapsed ? "is-sidebar-collapsed" : ""}`}
 				style={shellStyle}

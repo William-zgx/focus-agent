@@ -6,6 +6,19 @@ import {
 } from "react";
 import { cx } from "./_shared";
 
+function useEscapeKey(open: boolean, onClose?: () => void) {
+	useEffect(() => {
+		if (!open || !onClose) return;
+		const handleKeyDown = (event: KeyboardEvent) => {
+			if (event.key === "Escape") {
+				onClose();
+			}
+		};
+		document.addEventListener("keydown", handleKeyDown);
+		return () => document.removeEventListener("keydown", handleKeyDown);
+	}, [onClose, open]);
+}
+
 export interface ModalProps
 	extends Omit<ComponentPropsWithoutRef<"div">, "title"> {
 	onClose?: () => void;
@@ -22,16 +35,7 @@ export function Modal({
 	...props
 }: ModalProps) {
 	const titleId = useId();
-	useEffect(() => {
-		if (!open || !onClose) return;
-		const handleKeyDown = (event: KeyboardEvent) => {
-			if (event.key === "Escape") {
-				onClose();
-			}
-		};
-		document.addEventListener("keydown", handleKeyDown);
-		return () => document.removeEventListener("keydown", handleKeyDown);
-	}, [onClose, open]);
+	useEscapeKey(open, onClose);
 	if (!open) return null;
 	return (
 		<div className="fixed inset-0 z-[var(--fa-z-modal)] grid place-items-center p-4">
@@ -81,16 +85,7 @@ export function Drawer({
 	...props
 }: DrawerProps) {
 	const titleId = useId();
-	useEffect(() => {
-		if (!open || !onClose) return;
-		const handleKeyDown = (event: KeyboardEvent) => {
-			if (event.key === "Escape") {
-				onClose();
-			}
-		};
-		document.addEventListener("keydown", handleKeyDown);
-		return () => document.removeEventListener("keydown", handleKeyDown);
-	}, [onClose, open]);
+	useEscapeKey(open, onClose);
 	if (!open) return null;
 	return (
 		<div className="fixed inset-0 z-[var(--fa-z-modal)]">

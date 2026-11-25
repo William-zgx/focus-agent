@@ -6,6 +6,7 @@ import type {
 	FocusAgentHarnessRunResponse,
 	FocusAgentThreadHarnessRunsCancelResponse,
 } from "@focus-agent/web-sdk";
+import { touchConversation } from "./auth-conversation-runtime";
 import { DEFAULT_MODEL_ID, SSE_HEADERS } from "./constants";
 import {
 	clone,
@@ -32,6 +33,7 @@ import {
 	postOpenAiCompatibleChatCompletion,
 	providerErrorMessage,
 } from "./model-provider";
+import { chatMessages } from "./model-runtime";
 import { sseFrame, sseResponse } from "./sse";
 import type { LocalToolExecution, LocalWebFetchResult } from "./types";
 import {
@@ -168,7 +170,7 @@ export function streamRun(
 		last_run_id: runId,
 		runtime: "android-local",
 	};
-	ctx.touchConversation(thread.root_thread_id, message);
+	touchConversation(ctx, thread.root_thread_id, message);
 	ctx.persist();
 
 	const baseData = { run_id: runId, thread_id: thread.thread_id };
@@ -389,7 +391,7 @@ export function streamRun(
 						webResults,
 						webSearchQueryText,
 						webSearchArgs,
-						webSearchTimeRange(message),
+						webSearchTimeRangeValue,
 						currentUtcTimeResult,
 					);
 				}
@@ -491,7 +493,8 @@ export function streamRun(
 					source = provider.id;
 					try {
 						reply = await postOpenAiCompatibleChatCompletion({
-							messages: ctx.chatMessages(
+							messages: chatMessages(
+								ctx,
 								thread,
 								webSearchResult,
 								webFetchResult,

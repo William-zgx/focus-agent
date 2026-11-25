@@ -1,38 +1,30 @@
 import type {
 	FocusAgentAdminConfig,
-	FocusAgentCreateUserRequest,
 	FocusAgentUpdateAdminModelConfigRequest,
 	FocusAgentUpdateAdminPolicyConfigRequest,
 	FocusAgentUpdateAdminSkillConfigRequest,
 	FocusAgentUpdateAdminToolConfigRequest,
-	FocusAgentUpdateUserRequest,
-	FocusAgentUpdateUserRolesRequest,
-	FocusAgentUpdateUserStatusRequest,
 } from "@focus-agent/web-sdk";
 import {
 	ANDROID_LOCAL_TOOL_NAME_SET,
 	ANDROID_LOCAL_TOOL_NAMES,
 	DEFAULT_PROVIDER_BASE_URL,
-	LOCAL_TENANT_ID,
 	LOCAL_USER_ID,
 } from "./constants";
 import {
 	errorResponse,
-	isRecord,
 	jsonResponse,
 	normalizedUrl,
 	nowIso,
 	nullableString,
 	parseJsonBody,
-	stringArray,
-	stringValue,
 } from "./helpers";
 import type { LocalFocusAgentRuntime } from "./local-focus-agent-runtime";
 import {
 	configuredModelForSelection,
 	type ModelProviderIdentity,
 } from "./model-runtime";
-import { defaultAdminConfig, localUser } from "./state";
+import { defaultAdminConfig } from "./state";
 
 function chatModelSelectionError(
 	modelEntries: FocusAgentAdminConfig["models"]["models"],
@@ -47,126 +39,6 @@ function chatModelSelectionError(
 		}
 	}
 	return null;
-}
-
-export async function handleAdmin(
-	ctx: LocalFocusAgentRuntime,
-	method: string,
-	segments: string[],
-	searchParams: URLSearchParams,
-	init?: RequestInit,
-): Promise<Response> {
-	const [resource, userId, subresource, action] = segments;
-	if (resource === "users") {
-		return ctx.handleAdminUsers(
-			method,
-			userId,
-			subresource,
-			action,
-			searchParams,
-			init,
-		);
-	}
-	if (resource === "audit-events" && method === "GET") {
-		return jsonResponse(ctx.auditEvents(searchParams));
-	}
-	if (resource === "config") {
-		return ctx.handleAdminConfig(method, userId, init);
-	}
-	return errorResponse(404, "Unsupported local admin route.");
-}
-
-export function handleAdminUsers(
-	ctx: LocalFocusAgentRuntime,
-	method: string,
-	userId: string | undefined,
-	subresource: string | undefined,
-	action: string | undefined,
-	searchParams: URLSearchParams,
-	init?: RequestInit,
-): Response {
-	if (!userId && method === "GET") {
-		return jsonResponse(ctx.userList(searchParams));
-	}
-	if (!userId && method === "POST") {
-		const body = parseJsonBody(init) as FocusAgentCreateUserRequest;
-		const user = localUser({
-			user_id:
-				stringValue(body.user_id).trim() || ctx.nextId("session", "local-user"),
-			username: nullableString(body.username),
-			display_name: nullableString(body.display_name),
-			email: nullableString(body.email),
-			tenant_id: nullableString(body.tenant_id) ?? LOCAL_TENANT_ID,
-			status: nullableString(body.status) ?? "active",
-			roles: stringArray(body.roles),
-			metadata: isRecord(body.metadata) ? body.metadata : {},
-		});
-		ctx.state.users.push(user);
-		ctx.addAuditEvent("admin.user_create", "user", user.user_id);
-		ctx.persist();
-		return jsonResponse(user);
-	}
-	const user = ctx.state.users.find((item) => item.user_id === userId);
-	if (!user) return errorResponse(404, "User not found.");
-	if (!subresource && method === "GET") {
-		return jsonResponse(user);
-	}
-	if (!subresource && method === "PATCH") {
-		const body = parseJsonBody(init) as FocusAgentUpdateUserRequest;
-		user.username = nullableString(body.username) ?? user.username;
-		user.display_name = nullableString(body.display_name) ?? user.display_name;
-		user.email = nullableString(body.email) ?? user.email;
-		user.tenant_id = nullableString(body.tenant_id) ?? user.tenant_id;
-		user.metadata = isRecord(body.metadata) ? body.metadata : user.metadata;
-		user.updated_at = nowIso();
-		ctx.addAuditEvent("admin.user_update", "user", user.user_id);
-		ctx.persist();
-		return jsonResponse(user);
-	}
-	if (subresource === "status" && method === "POST") {
-		const body = parseJsonBody(init) as FocusAgentUpdateUserStatusRequest;
-		user.status = stringValue(body.status) || user.status;
-		user.updated_at = nowIso();
-		ctx.addAuditEvent("admin.user_status_update", "user", user.user_id);
-		ctx.persist();
-		return jsonResponse(user);
-	}
-	if (subresource === "roles" && method === "PUT") {
-		const body = parseJsonBody(init) as FocusAgentUpdateUserRolesRequest;
-		user.roles = stringArray(body.roles);
-		user.updated_at = nowIso();
-		ctx.addAuditEvent("admin.user_roles_update", "user", user.user_id);
-		ctx.persist();
-		return jsonResponse(user);
-	}
-	if (subresource === "password" && method === "POST") {
-		user.password_updated_at = nowIso();
-		user.updated_at = nowIso();
-		ctx.addAuditEvent("admin.user_password_reset", "user", user.user_id);
-		ctx.persist();
-		return jsonResponse(user);
-	}
-	if (subresource === "sessions" && !action && method === "GET") {
-		return jsonResponse(ctx.sessionList(user.user_id, searchParams));
-	}
-	if (subresource === "sessions" && action === "revoke" && method === "POST") {
-		const body = parseJsonBody(init) as { session_id?: string };
-		const session = ctx.state.sessions.find(
-			(item) =>
-				item.user_id === user.user_id && item.session_id === body.session_id,
-		);
-		if (!session) return errorResponse(404, "Session not found.");
-		session.revoked_at = nowIso();
-		session.current = false;
-		ctx.addAuditEvent(
-			"admin.user_session_revoke",
-			"session",
-			session.session_id,
-		);
-		ctx.persist();
-		return jsonResponse(session);
-	}
-	return errorResponse(404, "Unsupported local admin user route.");
 }
 
 export async function handleAdminConfig(
@@ -280,7 +152,7 @@ export async function handleAdminConfig(
 			}
 			await ctx.persistSecrets();
 		}
-		ctx.touchAdminConfig("Admin model config updated locally.");
+		touchAdminConfig(ctx, "Admin model config updated locally.");
 		ctx.persist();
 		return jsonResponse(ctx.adminConfigResponse());
 	}
@@ -325,7 +197,7 @@ export async function handleAdminConfig(
 				}),
 			);
 		}
-		ctx.touchAdminConfig("Admin tool config updated locally.");
+		touchAdminConfig(ctx, "Admin tool config updated locally.");
 		ctx.persist();
 		return jsonResponse(ctx.adminConfigResponse());
 	}
@@ -356,7 +228,7 @@ export async function handleAdminConfig(
 			}));
 		}
 		skills.requires_restart = false;
-		ctx.touchAdminConfig("Admin skill config updated locally.");
+		touchAdminConfig(ctx, "Admin skill config updated locally.");
 		ctx.persist();
 		return jsonResponse(ctx.adminConfigResponse());
 	}
@@ -380,7 +252,7 @@ export async function handleAdminConfig(
 			description: null,
 			options: [],
 		}));
-		ctx.touchAdminConfig("Admin policy config updated locally.");
+		touchAdminConfig(ctx, "Admin policy config updated locally.");
 		ctx.persist();
 		return jsonResponse(ctx.adminConfigResponse());
 	}

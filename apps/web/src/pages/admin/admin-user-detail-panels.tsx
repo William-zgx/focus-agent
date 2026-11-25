@@ -14,18 +14,6 @@ import {
 import { AdminErrorMessage } from "./admin-page-chrome";
 import { AdminField, AdminPanelHeader } from "./admin-page-sections";
 
-function messageNoticeTone(message: string) {
-	const normalized = message.toLowerCase();
-	return normalized.includes("failed") ||
-		normalized.includes("invalid") ||
-		normalized.includes("required") ||
-		message.includes("请填写") ||
-		message.includes("失败") ||
-		message.includes("无效")
-		? "is-danger"
-		: "is-success";
-}
-
 type ProfilePanelProps = {
 	busy: boolean;
 	displayName: string;
@@ -145,7 +133,6 @@ type AccessPanelProps = {
 	isChineseUi: boolean;
 	isSavingRoles: boolean;
 	isSavingStatus: boolean;
-	message: string | null;
 	onReasonDraftChange: (value: string) => void;
 	onRoleDraftChange: (value: string) => void;
 	onSaveRoles: () => void;
@@ -162,7 +149,6 @@ export function AccessPanel({
 	isChineseUi,
 	isSavingRoles,
 	isSavingStatus,
-	message,
 	onReasonDraftChange,
 	onRoleDraftChange,
 	onSaveRoles,
@@ -210,11 +196,6 @@ export function AccessPanel({
 					rows={4}
 				/>
 			</AdminField>
-			{message ? (
-				<div className={`fa-inline-notice ${messageNoticeTone(message)}`}>
-					{message}
-				</div>
-			) : null}
 			<div className="fa-admin-action-row">
 				<button
 					className="fa-observability-preset is-primary"

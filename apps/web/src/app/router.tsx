@@ -8,27 +8,13 @@ import {
 	useSearch,
 	useRouterState,
 } from "@tanstack/react-router";
-import {
-	Capacitor,
-	type PluginListenerHandle,
-	registerPlugin,
-} from "@capacitor/core";
+import type { PluginListenerHandle } from "@capacitor/core";
 import { Suspense, type ReactNode, lazy, useEffect, useMemo } from "react";
 
 import { ShellUiProvider } from "@/app/shell/shell-ui-context";
 import { AppShell } from "@/app/shell/app-shell";
-import { androidAppUrlToInternalRoute } from "@/android-local-runtime/helpers";
-import { AdminAuditEventsPage } from "@/pages/admin/admin-audit-events-page";
-import { AdminConfigPage } from "@/pages/admin/admin-config-page";
-import { AdminUserDetailPage } from "@/pages/admin/admin-user-detail-page";
-import { AdminUsersPage } from "@/pages/admin/admin-users-page";
-import { AccountProfilePage } from "@/pages/account/profile-page";
-import { AccountSecurityPage } from "@/pages/account/security-page";
-import { AccountSessionsPage } from "@/pages/account/sessions-page";
 import { LoginPage } from "@/pages/auth/login-page";
-import { MemoryConsolePage } from "@/pages/memory/memory-console-page";
 import { RegisterPage } from "@/pages/auth/register-page";
-import { TrajectoryPage } from "@/pages/observability/trajectory-page";
 import { ThreadPage } from "@/pages/thread/thread-page";
 import { HomePage } from "@/pages/home/home-page";
 import { NotFoundPage } from "@/pages/not-found/not-found-page";
@@ -45,7 +31,51 @@ interface CapacitorAppPlugin {
 	getLaunchUrl(): Promise<{ url?: string }>;
 }
 
-const capacitorApp = registerPlugin<CapacitorAppPlugin>("App");
+const LazyTrajectoryPage = lazy(() =>
+	import("@/pages/observability/trajectory-page").then((module) => ({
+		default: module.TrajectoryPage,
+	})),
+);
+const LazyMemoryConsolePage = lazy(() =>
+	import("@/pages/memory/memory-console-page").then((module) => ({
+		default: module.MemoryConsolePage,
+	})),
+);
+const LazyAdminUsersPage = lazy(() =>
+	import("@/pages/admin/admin-users-page").then((module) => ({
+		default: module.AdminUsersPage,
+	})),
+);
+const LazyAdminUserDetailPage = lazy(() =>
+	import("@/pages/admin/admin-user-detail-page").then((module) => ({
+		default: module.AdminUserDetailPage,
+	})),
+);
+const LazyAdminAuditEventsPage = lazy(() =>
+	import("@/pages/admin/admin-audit-events-page").then((module) => ({
+		default: module.AdminAuditEventsPage,
+	})),
+);
+const LazyAdminConfigPage = lazy(() =>
+	import("@/pages/admin/admin-config-page").then((module) => ({
+		default: module.AdminConfigPage,
+	})),
+);
+const LazyAccountProfilePage = lazy(() =>
+	import("@/pages/account/profile-page").then((module) => ({
+		default: module.AccountProfilePage,
+	})),
+);
+const LazyAccountSecurityPage = lazy(() =>
+	import("@/pages/account/security-page").then((module) => ({
+		default: module.AccountSecurityPage,
+	})),
+);
+const LazyAccountSessionsPage = lazy(() =>
+	import("@/pages/account/sessions-page").then((module) => ({
+		default: module.AccountSessionsPage,
+	})),
+);
 
 function RouteStateCard({ children }: { children: ReactNode }) {
 	return (
@@ -285,43 +315,43 @@ const reviewRoute = createRoute({
 const trajectoryRoute = createRoute({
 	getParentRoute: () => rootRoute,
 	path: "/observability/trajectory",
-	component: () => <TrajectoryPage />,
+	component: () => lazyRoute(<LazyTrajectoryPage />),
 });
 
 const observabilityOverviewRoute = createRoute({
 	getParentRoute: () => rootRoute,
 	path: "/observability/overview",
-	component: () => <TrajectoryPage />,
+	component: () => lazyRoute(<LazyTrajectoryPage />),
 });
 
 const agentMemoryRoute = createRoute({
 	getParentRoute: () => rootRoute,
 	path: "/agent/memory",
-	component: () => <MemoryConsolePage />,
+	component: () => lazyRoute(<LazyMemoryConsolePage />),
 });
 
 const adminUsersRoute = createRoute({
 	getParentRoute: () => rootRoute,
 	path: "/admin/users",
-	component: () => <AdminUsersPage />,
+	component: () => lazyRoute(<LazyAdminUsersPage />),
 });
 
 const adminUserDetailRoute = createRoute({
 	getParentRoute: () => rootRoute,
 	path: "/admin/users/$userId",
-	component: () => <AdminUserDetailPage />,
+	component: () => lazyRoute(<LazyAdminUserDetailPage />),
 });
 
 const adminAuditEventsRoute = createRoute({
 	getParentRoute: () => rootRoute,
 	path: "/admin/audit-events",
-	component: () => <AdminAuditEventsPage />,
+	component: () => lazyRoute(<LazyAdminAuditEventsPage />),
 });
 
 const adminConfigRoute = createRoute({
 	getParentRoute: () => rootRoute,
 	path: "/admin/config",
-	component: () => <AdminConfigPage />,
+	component: () => lazyRoute(<LazyAdminConfigPage />),
 });
 
 const authRoute = createRoute({
@@ -345,19 +375,19 @@ const registerRoute = createRoute({
 const accountProfileRoute = createRoute({
 	getParentRoute: () => rootRoute,
 	path: "/account/profile",
-	component: () => <AccountProfilePage />,
+	component: () => lazyRoute(<LazyAccountProfilePage />),
 });
 
 const accountSecurityRoute = createRoute({
 	getParentRoute: () => rootRoute,
 	path: "/account/security",
-	component: () => <AccountSecurityPage />,
+	component: () => lazyRoute(<LazyAccountSecurityPage />),
 });
 
 const accountSessionsRoute = createRoute({
 	getParentRoute: () => rootRoute,
 	path: "/account/sessions",
-	component: () => <AccountSessionsPage />,
+	component: () => lazyRoute(<LazyAccountSessionsPage />),
 });
 
 const observabilityRoutes = appEnv.features.observability
@@ -412,6 +442,7 @@ const router = createRouter({
 	routeTree,
 	basepath: appEnv.routerBasePath,
 	defaultPreload: "intent",
+	defaultStructuralSharing: true,
 });
 
 declare module "@tanstack/react-router" {
@@ -434,6 +465,7 @@ export function AppRouter() {
 			createBranch: async () => {},
 			isCreatingBranch: false,
 			mergeProposalGeneration: {},
+			clearMergeProposalState() {},
 			markMergeProposalPreparing() {},
 			markMergeProposalReady() {},
 			markMergeProposalFailed() {},
@@ -444,29 +476,41 @@ export function AppRouter() {
 	);
 
 	useEffect(() => {
-		if (!appEnv.isAndroidTarget || !Capacitor.isNativePlatform()) return;
+		if (import.meta.env.VITE_FOCUS_AGENT_TARGET !== "android") return;
+		if (!appEnv.isAndroidTarget) return;
 		let listenerHandle: PluginListenerHandle | undefined;
 		let cancelled = false;
-		const openInternalRoute = ({ url }: { url?: string }) => {
-			const route = androidAppUrlToInternalRoute(url);
-			if (route) {
-				router.history.push(route);
-			}
-		};
 
-		void capacitorApp
-			.addListener("appUrlOpen", openInternalRoute)
-			.then((handle) => {
-				if (cancelled) {
-					void handle.remove();
-					return;
-				}
-				listenerHandle = handle;
-				void capacitorApp
-					.getLaunchUrl()
-					.then(openInternalRoute)
-					.catch(console.error);
-			})
+		void Promise.all([
+			import("@capacitor/core"),
+			import("@/android-local-runtime/helpers"),
+		])
+			.then(
+				([{ Capacitor, registerPlugin }, { androidAppUrlToInternalRoute }]) => {
+					if (cancelled || !Capacitor.isNativePlatform()) return;
+					const capacitorApp = registerPlugin<CapacitorAppPlugin>("App");
+					const openInternalRoute = ({ url }: { url?: string }) => {
+						const route = androidAppUrlToInternalRoute(url);
+						if (route) {
+							router.history.push(route);
+						}
+					};
+
+					return capacitorApp
+						.addListener("appUrlOpen", openInternalRoute)
+						.then((handle) => {
+							if (cancelled) {
+								void handle.remove();
+								return;
+							}
+							listenerHandle = handle;
+							void capacitorApp
+								.getLaunchUrl()
+								.then(openInternalRoute)
+								.catch(console.error);
+						});
+				},
+			)
 			.catch(console.error);
 
 		return () => {

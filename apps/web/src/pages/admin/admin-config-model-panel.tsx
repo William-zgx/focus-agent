@@ -154,10 +154,7 @@ export function ModelConfigPanel({
 				</div>
 				<div className="fa-admin-config-card-list">
 					{draft.providers.map((provider, index) => (
-						<div
-							className="fa-admin-config-card"
-							key={`${provider.id}-${index}`}
-						>
+						<div className="fa-admin-config-card" key={provider.draftKey}>
 							<div className="fa-admin-config-card-head">
 								<strong>
 									{provider.id ||
@@ -320,7 +317,7 @@ export function ModelConfigPanel({
 				</div>
 				<div className="fa-admin-config-card-list">
 					{draft.models.map((model, index) => (
-						<div className="fa-admin-config-card" key={`${model.id}-${index}`}>
+						<div className="fa-admin-config-card" key={model.draftKey}>
 							<div className="fa-admin-form-grid is-three">
 								<AdminField label="Model ID">
 									<input

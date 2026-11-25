@@ -16,10 +16,6 @@ export function appendQueryValue(params: URLSearchParams, key: string, value: un
     }
     return;
   }
-  if (typeof value === "boolean") {
-    params.append(key, String(value));
-    return;
-  }
   params.append(key, String(value));
 }
 

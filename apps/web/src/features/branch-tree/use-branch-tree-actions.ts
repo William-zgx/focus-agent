@@ -9,6 +9,7 @@ import {
 	statusAccentTone,
 } from "@/features/branch-tree/branch-tree-helpers";
 import { useBranchActions } from "@/features/branch-tree/use-branch-actions";
+import { ThreadBranchActionRetryCancelled } from "@/shared/thread/retry-thread-busy-conflict";
 
 type UseBranchTreeActionsOptions = {
 	detailNode: BranchTreeNode | null;
@@ -37,6 +38,7 @@ export function useBranchTreeActions({
 		isCreatingBranch,
 		isChineseUi,
 		setShellStatus,
+		clearMergeProposalState,
 		markMergeProposalPreparing,
 		markMergeProposalReady,
 		markMergeProposalFailed,
@@ -86,11 +88,32 @@ export function useBranchTreeActions({
 			try {
 				await renameBranch(node.thread_id, nextName);
 				cancelRenameBranch();
+			} catch (error) {
+				setShellStatus(
+					{
+						tone: "danger",
+						text:
+							error instanceof Error
+								? error.message
+								: isChineseUi
+									? "重命名分支失败"
+									: "Failed to rename branch",
+						display: "chat-floating",
+					},
+					{ autoClearMs: 3600 },
+				);
 			} finally {
 				setIsWorking(false);
 			}
 		},
-		[cancelRenameBranch, renameBranch, renameBranchDraft, renameBranchTarget],
+		[
+			cancelRenameBranch,
+			isChineseUi,
+			renameBranch,
+			renameBranchDraft,
+			renameBranchTarget,
+			setShellStatus,
+		],
 	);
 
 	const handleArchiveToggle = useCallback(
@@ -103,11 +126,29 @@ export function useBranchTreeActions({
 				} else {
 					await archiveBranch(node.thread_id);
 				}
+			} catch (error) {
+				setShellStatus(
+					{
+						tone: "danger",
+						text:
+							error instanceof Error
+								? error.message
+								: node.is_archived
+									? isChineseUi
+										? "恢复分支失败"
+										: "Failed to restore branch"
+									: isChineseUi
+										? "归档分支失败"
+										: "Failed to archive branch",
+						display: "chat-floating",
+					},
+					{ autoClearMs: 3600 },
+				);
 			} finally {
 				setIsWorking(false);
 			}
 		},
-		[activateBranch, archiveBranch],
+		[activateBranch, archiveBranch, isChineseUi, setShellStatus],
 	);
 
 	const handleOpenMergeReview = useCallback(
@@ -139,6 +180,10 @@ export function useBranchTreeActions({
 				await prepareMergeProposal(node.thread_id);
 				markMergeProposalReady(node.thread_id);
 			} catch (error) {
+				if (error instanceof ThreadBranchActionRetryCancelled) {
+					clearMergeProposalState(node.thread_id);
+					return;
+				}
 				const message =
 					error instanceof Error
 						? error.message
@@ -151,6 +196,7 @@ export function useBranchTreeActions({
 			}
 		},
 		[
+			clearMergeProposalState,
 			isChineseUi,
 			isMergeProposalPreparing,
 			markMergeProposalFailed,

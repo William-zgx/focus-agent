@@ -8,6 +8,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useShellUi } from "@/app/shell/shell-ui-context";
 import { requestBranchImportHighlight } from "@/entities/messages/message-branch-import";
 import { useBranchActions } from "@/features/branch-tree/use-branch-actions";
+import { ThreadBranchActionRetryCancelled } from "@/shared/thread/retry-thread-busy-conflict";
 
 import {
 	createModeOptions,
@@ -46,6 +47,7 @@ export function MergeReviewCard({
 	});
 	const {
 		isChineseUi,
+		clearMergeProposalState,
 		markMergeProposalPreparing,
 		markMergeProposalReady,
 		markMergeProposalFailed,
@@ -59,9 +61,7 @@ export function MergeReviewCard({
 	const [lastImported, setLastImported] =
 		useState<FocusAgentImportedConclusion | null>(null);
 	const [errorMessage, setErrorMessage] = useState<string | null>(null);
-	const _proposalSignature = proposal
-		? JSON.stringify(proposal)
-		: "no-proposal";
+	const proposalSignature = proposal ? JSON.stringify(proposal) : "no-proposal";
 	const isPreparingConclusion =
 		isPreparing || isMergeProposalPreparing(threadId);
 	const isMergedBranch = pendingStatus === "merged";
@@ -76,10 +76,14 @@ export function MergeReviewCard({
 	);
 
 	useEffect(() => {
-		setDraft(createMergeReviewDraft(proposal));
+		const nextProposal =
+			proposalSignature === "no-proposal"
+				? null
+				: (JSON.parse(proposalSignature) as FocusAgentMergeProposal);
+		setDraft(createMergeReviewDraft(nextProposal));
 		setLastImported(null);
 		setErrorMessage(null);
-	}, [proposal]);
+	}, [proposalSignature]);
 
 	function handleDraftChange(
 		next: (current: MergeReviewDraft) => MergeReviewDraft,
@@ -100,6 +104,10 @@ export function MergeReviewCard({
 			markMergeProposalReady(threadId);
 			setDraft(createMergeReviewDraft(nextProposal));
 		} catch (error) {
+			if (error instanceof ThreadBranchActionRetryCancelled) {
+				clearMergeProposalState(threadId);
+				return;
+			}
 			const message =
 				error instanceof Error
 					? error.message

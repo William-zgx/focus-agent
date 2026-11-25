@@ -44,7 +44,7 @@ export function localTool(ctx: LocalFocusAgentRuntime, name: string) {
 
 export function localEnabledTools(ctx: LocalFocusAgentRuntime) {
 	return ANDROID_LOCAL_TOOL_NAMES.flatMap((name) => {
-		const tool = ctx.localTool(name);
+		const tool = localTool(ctx, name);
 		return tool?.enabled === false ? [] : tool ? [tool] : [];
 	});
 }
@@ -53,11 +53,11 @@ export function localToolEnabled(
 	ctx: LocalFocusAgentRuntime,
 	name: string,
 ): boolean {
-	return Boolean(ctx.localTool(name)?.enabled);
+	return Boolean(localTool(ctx, name)?.enabled);
 }
 
 export function localCapabilities(ctx: LocalFocusAgentRuntime) {
-	return ctx.localEnabledTools().map((tool) => ({
+	return localEnabledTools(ctx).map((tool) => ({
 		name: tool.name,
 		description: tool.description,
 		toolset: String(tool.metadata.toolset ?? "web"),
@@ -112,7 +112,7 @@ export function localRoleDecision(
 		route_reason: "android-local-runtime",
 		confidence: message.trim() ? 0.72 : 0.5,
 		tool_governance: {
-			available_tools: ctx.localCapabilities().map((item) => item.name),
+			available_tools: localCapabilities(ctx).map((item) => item.name),
 			runtime: "android-local",
 		},
 	};
@@ -151,7 +151,8 @@ export function localSelectedSkills(
 	hints: string[] = [],
 ) {
 	const hinted = new Set(hints);
-	const scored = ctx.localSkillCatalogItems().flatMap((skill) => {
+	const catalog = localSkillCatalogItems(ctx);
+	const scored = catalog.flatMap((skill) => {
 		if (hinted.has(String(skill.skill_id)) || hinted.has(String(skill.name))) {
 			return [{ score: 100, skill }];
 		}
@@ -164,7 +165,7 @@ export function localSelectedSkills(
 			},
 		];
 	});
-	if (!scored.length) return ctx.localSkillCatalogItems().slice(0, 1);
+	if (!scored.length) return catalog.slice(0, 1);
 	scored.sort((left, right) => {
 		if (right.score !== left.score) return right.score - left.score;
 		return String(left.skill.skill_id).localeCompare(
@@ -234,7 +235,7 @@ export function handleLocalAgentMemory(
 		});
 	}
 	if (subresource === "curator" && third === "decisions" && method === "GET") {
-		return jsonResponse(ctx.localAgentEmptyList(limit));
+		return jsonResponse(localAgentEmptyList(ctx, limit));
 	}
 	if (subresource && third === "usage" && method === "GET") {
 		return jsonResponse({ memory_id: subresource, usage: [], count: 0 });
@@ -268,7 +269,7 @@ export function handleLocalAgentDelegation(
 		});
 	}
 	if (subresource === "runs" && method === "GET") {
-		return jsonResponse(ctx.localAgentEmptyList(limit));
+		return jsonResponse(localAgentEmptyList(ctx, limit));
 	}
 	return errorResponse(404, "Unsupported local agent delegation route.");
 }
@@ -286,7 +287,7 @@ export function handleLocalAgentModelRouter(
 		default_model:
 			ctx.state.adminConfig.models.default_model || DEFAULT_MODEL_ID,
 		helper_model: ctx.state.adminConfig.models.helper_model ?? null,
-		role_models: ctx.localRolePolicy().role_models,
+		role_models: localRolePolicy(ctx).role_models,
 	};
 	if (subresource === "policy" && method === "GET") return jsonResponse(policy);
 	if (subresource === "route" && method === "POST") {
@@ -300,7 +301,7 @@ export function handleLocalAgentModelRouter(
 		});
 	}
 	if (subresource === "decisions" && method === "GET") {
-		return jsonResponse(ctx.localAgentEmptyList(limit));
+		return jsonResponse(localAgentEmptyList(ctx, limit));
 	}
 	return errorResponse(404, "Unsupported local agent model router route.");
 }
@@ -357,7 +358,7 @@ export function handleLocalAgentContext(
 					estimated_saved_chars: overBudgetChars,
 					actions: overBudgetChars > 0 ? ["summarize_rolling_context"] : [],
 				},
-				materialized_artifacts: body.materialize_artifacts ? [] : [],
+				materialized_artifacts: [],
 				selected_memories: [],
 				excluded_memories: [],
 				risk_flags: [],
@@ -366,10 +367,10 @@ export function handleLocalAgentContext(
 		});
 	}
 	if (subresource === "decisions" && method === "GET") {
-		return jsonResponse(ctx.localAgentEmptyList(limit));
+		return jsonResponse(localAgentEmptyList(ctx, limit));
 	}
 	if (subresource === "artifacts" && method === "GET") {
-		return jsonResponse(ctx.localAgentEmptyList(limit));
+		return jsonResponse(localAgentEmptyList(ctx, limit));
 	}
 	if (subresource === "evidence" && method === "GET") {
 		return jsonResponse({
@@ -388,7 +389,7 @@ export function handleLocalAgentContext(
 			thread_id?: string | null;
 			turn_id?: string | null;
 		};
-		const evidence = ctx.localContextEvidenceRecord(body);
+		const evidence = localContextEvidenceRecord(ctx, body);
 		return jsonResponse({
 			evidence,
 			item: evidence,
@@ -440,7 +441,7 @@ export function handleLocalAgentTaskLedger(
 		});
 	}
 	if (subresource === "runs" && method === "GET") {
-		return jsonResponse(ctx.localAgentEmptyList(limit));
+		return jsonResponse(localAgentEmptyList(ctx, limit));
 	}
 	return errorResponse(404, "Unsupported local agent task ledger route.");
 }
@@ -455,11 +456,11 @@ export function handleAgent(
 	const [resource, subresource, third, fourth] = segments;
 	const limit = searchParamNumber(searchParams, "limit", 50);
 	if (resource === "capabilities" && method === "GET") {
-		const items = ctx.localCapabilities();
+		const items = localCapabilities(ctx);
 		return jsonResponse({ items, count: items.length });
 	}
 	if (resource === "toolsets" && method === "GET") {
-		const capabilities = ctx.localCapabilities();
+		const capabilities = localCapabilities(ctx);
 		const toolsets = new Map<string, typeof capabilities>();
 		for (const capability of capabilities) {
 			const toolset = capability.toolset || "other";
@@ -495,7 +496,7 @@ export function handleAgent(
 			role?: string;
 			tool_policy?: string;
 		};
-		const enabledToolNames = ctx.localCapabilities().map((item) => item.name);
+		const enabledToolNames = localCapabilities(ctx).map((item) => item.name);
 		const availableTools = stringArray(body.available_tools);
 		const allowed = availableTools.length
 			? availableTools.filter((toolName) => enabledToolNames.includes(toolName))
@@ -532,28 +533,28 @@ export function handleAgent(
 		subresource === "decisions" &&
 		method === "GET"
 	) {
-		return jsonResponse(ctx.localAgentEmptyList(limit));
+		return jsonResponse(localAgentEmptyList(ctx, limit));
 	}
 	if (resource === "roles" && subresource === "policy" && method === "GET") {
-		return jsonResponse(ctx.localRolePolicy());
+		return jsonResponse(localRolePolicy(ctx));
 	}
 	if (resource === "roles" && subresource === "dry-run" && method === "POST") {
 		const body = parseJsonBody(init) as { message?: string };
 		return jsonResponse({
-			policy: ctx.localRolePolicy(),
+			policy: localRolePolicy(ctx),
 			plan: {
 				role: "planner",
-				decisions: [ctx.localRoleDecision(body.message ?? "", "planner")],
+				decisions: [localRoleDecision(ctx, body.message ?? "", "planner")],
 				reason: "Android local runtime uses a lightweight role router.",
 				message: body.message ?? "",
 			},
 		});
 	}
 	if (resource === "roles" && subresource === "decisions" && method === "GET") {
-		return jsonResponse(ctx.localAgentEmptyList(limit));
+		return jsonResponse(localAgentEmptyList(ctx, limit));
 	}
 	if (resource === "skills" && subresource === "catalog" && method === "GET") {
-		const items = ctx.localSkillCatalogItems();
+		const items = localSkillCatalogItems(ctx);
 		return jsonResponse({ items, count: items.length });
 	}
 	if (resource === "skills" && subresource === "select" && method === "POST") {
@@ -561,7 +562,8 @@ export function handleAgent(
 			message?: string;
 			skill_hints?: string[];
 		};
-		const selected = ctx.localSelectedSkills(
+		const selected = localSelectedSkills(
+			ctx,
 			body.message ?? "",
 			stringArray(body.skill_hints),
 		);
@@ -607,7 +609,7 @@ export function handleAgent(
 		!third &&
 		method === "GET"
 	) {
-		return jsonResponse(ctx.localAgentEmptyList(limit));
+		return jsonResponse(localAgentEmptyList(ctx, limit));
 	}
 	if (
 		resource === "skills" &&
@@ -619,12 +621,11 @@ export function handleAgent(
 			metadata?: Record<string, unknown>;
 			state?: string;
 		};
+		const catalog = localSkillCatalogItems(ctx);
 		const skill =
-			ctx
-				.localSkillCatalogItems()
-				.find(
-					(item) => item.skill_id === subresource || item.name === subresource,
-				) ?? ctx.localSkillCatalogItems()[0];
+			catalog.find(
+				(item) => item.skill_id === subresource || item.name === subresource,
+			) ?? catalog[0];
 		return jsonResponse({
 			preference_id: `android-local:${skill.skill_id}`,
 			user_id: LOCAL_USER_ID,
@@ -656,42 +657,42 @@ export function handleAgent(
 		});
 	}
 	if (resource === "memory") {
-		return ctx.handleLocalAgentMemory(method, subresource, third, limit);
+		return handleLocalAgentMemory(ctx, method, subresource, third, limit);
 	}
 	if (resource === "delegation") {
-		return ctx.handleLocalAgentDelegation(method, subresource, limit, init);
+		return handleLocalAgentDelegation(ctx, method, subresource, limit, init);
 	}
 	if (resource === "model-router") {
-		return ctx.handleLocalAgentModelRouter(method, subresource, limit, init);
+		return handleLocalAgentModelRouter(ctx, method, subresource, limit, init);
 	}
 	if (resource === "self-repair") {
 		return subresource === "failures" && method === "GET"
-			? jsonResponse(ctx.localAgentEmptyList(limit))
+			? jsonResponse(localAgentEmptyList(ctx, limit))
 			: jsonResponse({ preview: { items: [], runtime: "android-local" } });
 	}
 	if (resource === "review-queue") {
 		if (!subresource && method === "GET")
-			return jsonResponse(ctx.localAgentEmptyList(limit));
+			return jsonResponse(localAgentEmptyList(ctx, limit));
 		return jsonResponse({
 			item: { id: subresource, status: third ?? "decided" },
 		});
 	}
 	if (resource === "context") {
-		return ctx.handleLocalAgentContext(method, subresource, limit, init);
+		return handleLocalAgentContext(ctx, method, subresource, limit, init);
 	}
 	if (resource === "task-ledger") {
-		return ctx.handleLocalAgentTaskLedger(method, subresource, limit, init);
+		return handleLocalAgentTaskLedger(ctx, method, subresource, limit, init);
 	}
 	if (resource === "artifacts") {
 		if (!subresource && method === "GET")
-			return jsonResponse(ctx.localAgentEmptyList(limit));
+			return jsonResponse(localAgentEmptyList(ctx, limit));
 		return jsonResponse({
 			result: { artifacts: [], runtime: "android-local" },
 		});
 	}
 	if (resource === "critic") {
 		if (subresource === "verdicts" && method === "GET") {
-			return jsonResponse(ctx.localAgentEmptyList(limit));
+			return jsonResponse(localAgentEmptyList(ctx, limit));
 		}
 		return jsonResponse({
 			result: { verdict: "pass", runtime: "android-local" },

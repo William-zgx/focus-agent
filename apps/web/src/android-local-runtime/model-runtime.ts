@@ -124,7 +124,7 @@ export function modelProvider(
 		selectedModel,
 	);
 	if (configuredModel?.protocol === "system_one") return null;
-	const resolved = ctx.providerConfigForModel(selectedModel);
+	const resolved = providerConfigForModel(ctx, selectedModel);
 	if (!resolved?.provider) return null;
 	const provider = resolved.provider;
 	const apiKey = ctx.modelSecrets[provider.id]?.apiKey?.trim() ?? "";
@@ -145,7 +145,7 @@ export function modelProviderLabel(
 	ctx: LocalFocusAgentRuntime,
 	selectedModel: string,
 ): string {
-	const resolved = ctx.providerConfigForModel(selectedModel);
+	const resolved = providerConfigForModel(ctx, selectedModel);
 	const [fallbackProvider] = ctx.state.adminConfig.models.providers;
 	const provider = resolved?.provider ?? fallbackProvider;
 	return provider?.label ?? provider?.id ?? "DeepSeek";
@@ -158,7 +158,7 @@ export function chatMessages(
 	webFetchResult?: LocalWebFetchResult | null,
 	localToolExecutions: LocalToolExecution[] = [],
 ): ChatCompletionMessage[] {
-	const history = ctx.threadMessagesForProvider(thread).slice(-24);
+	const history = threadMessagesForProvider(ctx, thread).slice(-24);
 	const toolContext: ChatCompletionMessage[] = [];
 	if (webSearchResult) {
 		toolContext.push({
@@ -232,13 +232,13 @@ export function modelsResponse(
 		chatModels.some((item) => item.id === configuredDefault)
 			? configuredDefault
 			: chatModels[0]?.id || DEFAULT_MODEL_ID;
-	const providers = ctx.adminConfigResponse().models.providers;
+	const providers = adminConfigResponse(ctx).models.providers;
 	const fallbackProvider = providers[0];
 	const models =
 		chatModels.length > 0
 			? chatModels.map((item) => {
 					const provider =
-						ctx.providerConfigForModel(item.id)?.provider ?? fallbackProvider;
+						providerConfigForModel(ctx, item.id)?.provider ?? fallbackProvider;
 					return {
 						id: item.id,
 						provider: provider?.id ?? DEFAULT_PROVIDER_ID,

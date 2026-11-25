@@ -550,7 +550,7 @@ export function AdminConfigPage() {
 					<PolicyConfigPanel
 						disabled={disabled}
 						draft={policyDraft}
-						eyebrow={isChineseUi ? "Agent" : "Agent"}
+						eyebrow={isChineseUi ? "智能体" : "Agent"}
 						help={
 							isChineseUi
 								? "集中维护分支、协调、记忆和上下文行为策略。"
@@ -580,7 +580,7 @@ export function AdminConfigPage() {
 							<PolicyConfigPanel
 								disabled={disabled}
 								draft={policyDraft}
-								eyebrow={isChineseUi ? "Security" : "Security"}
+								eyebrow={isChineseUi ? "安全" : "Security"}
 								help={
 									isChineseUi
 										? "维护限流、审批与安全相关的可编辑策略。"
@@ -612,7 +612,7 @@ export function AdminConfigPage() {
 							<PolicyConfigPanel
 								disabled={disabled}
 								draft={policyDraft}
-								eyebrow={isChineseUi ? "Advanced" : "Advanced"}
+								eyebrow={isChineseUi ? "高级" : "Advanced"}
 								help={
 									isChineseUi
 										? "这些配置保留为高级项，避免干扰常用设置流程。"

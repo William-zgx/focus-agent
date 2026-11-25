@@ -24,7 +24,7 @@ export function useAdminUrlSync(values: Record<string, string>) {
 		const nextHref = `${url.pathname}${url.search}${url.hash}`;
 		const currentHref = `${window.location.pathname}${window.location.search}${window.location.hash}`;
 		if (nextHref !== currentHref) {
-			window.history.replaceState({}, "", nextHref);
+			window.history.replaceState(window.history.state, "", nextHref);
 		}
 	}, [values]);
 }

@@ -21,9 +21,10 @@ export function useTrajectoryBatchSelection(
 	);
 
 	useEffect(() => {
-		setSelectedBatchTurnIds((current) =>
-			current.filter((turnId) => orderedItemIds.has(turnId)),
-		);
+		setSelectedBatchTurnIds((current) => {
+			const next = current.filter((turnId) => orderedItemIds.has(turnId));
+			return next.length === current.length ? current : next;
+		});
 	}, [orderedItemIds]);
 
 	function toggleBatchSelection(turnId: string) {

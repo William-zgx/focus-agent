@@ -1,5 +1,5 @@
 import { useSearch } from "@tanstack/react-router";
-import { type FormEvent, useEffect, useMemo, useState } from "react";
+import { type FormEvent, useMemo, useState } from "react";
 
 import { useFocusAgent } from "@/shared/sdk/focus-agent-provider";
 
@@ -37,7 +37,6 @@ export function LoginPage() {
 		() => normalizeAuthReturnTo((search as { return_to?: unknown }).return_to),
 		[search],
 	);
-	const [effectiveReturnTo, setEffectiveReturnTo] = useState(returnTo);
 	const [username, setUsername] = useState("");
 	const [password, setPassword] = useState("");
 	const [token, setToken] = useState("");
@@ -45,13 +44,9 @@ export function LoginPage() {
 	const [submitting, setSubmitting] = useState<LoginSubmitMode | null>(null);
 	const showsDisabledDemoTokenHint = authHint === "demo_token_disabled";
 
-	useEffect(() => {
-		setEffectiveReturnTo(returnTo);
-	}, [returnTo]);
-
 	async function finish(ok: boolean) {
 		if (ok) {
-			window.location.assign(appReturnToPath(effectiveReturnTo));
+			window.location.assign(appReturnToPath(returnTo));
 		}
 	}
 
@@ -109,7 +104,7 @@ export function LoginPage() {
 					isAdmin={isAdmin}
 					logout={logout}
 					principal={summary}
-					returnTo={effectiveReturnTo}
+					returnTo={returnTo}
 				/>
 			</LoginPageShell>
 		);
@@ -128,7 +123,7 @@ export function LoginPage() {
 				<LoginForm
 					authReady={ready && apiBaseUrlReady}
 					authError={authError ?? null}
-					effectiveReturnTo={effectiveReturnTo}
+					effectiveReturnTo={returnTo}
 					onDemoLogin={handleDemoLogin}
 					onPasswordSubmit={handlePasswordSubmit}
 					password={password}

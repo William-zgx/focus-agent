@@ -112,8 +112,8 @@ export function useThreadBranchActions(
 	const isCurrentBranchActionRequest = useCallback(
 		(requestEpoch: number, sourceThreadId: string) =>
 			branchActionRequestEpochRef.current === requestEpoch &&
-			threadId === sourceThreadId,
-		[threadId],
+			branchActionThreadIdRef.current === sourceThreadId,
+		[],
 	);
 
 	const refreshThreadAfterBranchActionFailure = useCallback(
@@ -125,9 +125,16 @@ export function useThreadBranchActions(
 				[actionId]:
 					message || (isChineseUi ? "分支操作失败。" : "Branch action failed."),
 			}));
-			const threadState = await client.getThreadState(threadId);
-			queryClient.setQueryData(queryKeys.thread(threadId), threadState);
-			await refreshBranchActionSurfaces(threadId);
+			try {
+				const threadState = await client.getThreadState(threadId);
+				queryClient.setQueryData(queryKeys.thread(threadId), threadState);
+				await refreshBranchActionSurfaces(threadId);
+			} catch (refreshError) {
+				console.error(
+					"Failed to refresh thread after branch action failure",
+					refreshError,
+				);
+			}
 		},
 		[client, isChineseUi, queryClient, refreshBranchActionSurfaces, threadId],
 	);

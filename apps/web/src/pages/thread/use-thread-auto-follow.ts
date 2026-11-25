@@ -12,13 +12,6 @@ export function useThreadAutoFollow({ threadId }: UseThreadAutoFollowOptions) {
 	});
 	const { scrollToBottom: scrollStickToBottom } = stickToBottom;
 
-	const scrollToBottom = useCallback(() => {
-		void scrollStickToBottom({
-			animation: "smooth",
-			wait: true,
-		});
-	}, [scrollStickToBottom]);
-
 	const followAndScrollToBottom = useCallback(() => {
 		void scrollStickToBottom({
 			animation: "smooth",
@@ -34,7 +27,6 @@ export function useThreadAutoFollow({ threadId }: UseThreadAutoFollowOptions) {
 
 	return {
 		followAndScrollToBottom,
-		scrollToBottom,
 		stickToBottom,
 	};
 }
