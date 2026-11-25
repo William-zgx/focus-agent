@@ -37,6 +37,9 @@ _STRING_METADATA_FIELDS = frozenset(
         "side_effect_kind",
         "provider_id",
         "redaction_policy",
+        "operation_id",
+        "execution_version",
+        "superseded_by",
     }
 )
 _INT_METADATA_FIELDS = frozenset(

@@ -153,11 +153,19 @@ def test_operation_fingerprint_allows_wide_arguments():
 
 def test_tuple_nested_sensitive_args_are_redacted_like_lists():
     runtime = ToolRuntimeMeta(sensitive_args=("token",))
-    list_result = operation_fingerprint("record_operation", [{"token": "A"}], runtime)
-    tuple_result = operation_fingerprint("record_operation", ({"token": "A"},), runtime)
+    list_result = operation_fingerprint("record_operation", {"items": [{"token": "A"}]}, runtime)
+    tuple_result = operation_fingerprint("record_operation", {"items": ({"token": "A"},)}, runtime)
 
+    assert list_result is not None
     assert list_result == tuple_result
-    assert operation_fingerprint("record_operation", ({"token": "B"},), runtime) == tuple_result
+    assert (
+        operation_fingerprint("record_operation", {"items": ({"token": "B"},)}, runtime)
+        == tuple_result
+    )
+    assert (
+        operation_fingerprint("record_operation", {"items": ({"token": "A", "x": 1},)}, runtime)
+        != tuple_result
+    )
 
 
 def test_operation_fingerprint_bounds_shared_reference_traversal():
@@ -175,7 +183,19 @@ def test_operation_fingerprint_handles_cycles_and_deep_nesting():
         child = []
         value.append(child)
         value = child
-    assert operation_fingerprint("record_operation", deeply_nested, ToolRuntimeMeta()) is None
+    assert (
+        operation_fingerprint("record_operation", {"nested": deeply_nested}, ToolRuntimeMeta())
+        is None
+    )
+    shallow_nested = value = []
+    for _ in range(5):
+        child = []
+        value.append(child)
+        value = child
+    assert (
+        operation_fingerprint("record_operation", {"nested": shallow_nested}, ToolRuntimeMeta())
+        is not None
+    )
 
 
 def test_operation_fingerprint_rejects_unredacted_policy():
@@ -266,3 +286,152 @@ def test_runtime_annotation_accepts_only_harness_operation_metadata():
     assert "operation_id" not in result.message.artifact["runtime"]
     assert "operation_fingerprint" not in result.message.artifact["runtime"]
     assert "operation_fingerprint_redacted_args" not in result.message.artifact["runtime"]
+
+
+class _FailingTool:
+    def invoke(self, args):
+        raise RuntimeError("primary failed")
+
+
+def test_fallback_handler_and_cache_hit_preserve_side_effect_serialized():
+    from focus_agent.capabilities.tool_cache import ToolResultCacheStore
+
+    runtime = ToolRuntimeMeta(
+        side_effect=True,
+        side_effect_kind="workspace_write",
+        fallback_group="write_fallback",
+        fallback_handler=lambda _exc, _args: "recovered-by-fallback",
+    )
+    fallback_result = execute_single(
+        ToolExecutionInput(
+            index=0,
+            tool_call_id="call-fallback",
+            tool_name="record_operation",
+            args={"value": 1},
+            tool=_FailingTool(),
+            runtime=runtime,
+        ),
+        context_budget=ContextBudget(),
+        cache_store=None,
+        cache_scope_key=None,
+        parallel_batch_size=None,
+    )
+    fallback_runtime = fallback_result.message.artifact["runtime"]
+    assert fallback_runtime["fallback_used"] is True
+    assert fallback_runtime["side_effect_serialized"] is True
+    assert fallback_runtime["side_effect_kind"] == "workspace_write"
+
+    cache_store = ToolResultCacheStore()
+    cacheable_runtime = ToolRuntimeMeta(
+        side_effect=True,
+        side_effect_kind="workspace_write",
+        cacheable=True,
+        cache_scope="thread",
+    )
+    first = execute_single(
+        ToolExecutionInput(
+            index=0,
+            tool_call_id="call-cache-1",
+            tool_name="record_operation",
+            args={"value": 1},
+            tool=_Tool(),
+            runtime=cacheable_runtime,
+        ),
+        context_budget=ContextBudget(),
+        cache_store=cache_store,
+        cache_scope_key="thread:t1",
+        parallel_batch_size=None,
+    )
+    second = execute_single(
+        ToolExecutionInput(
+            index=0,
+            tool_call_id="call-cache-2",
+            tool_name="record_operation",
+            args={"value": 1},
+            tool=_Tool(),
+            runtime=cacheable_runtime,
+        ),
+        context_budget=ContextBudget(),
+        cache_store=cache_store,
+        cache_scope_key="thread:t1",
+        parallel_batch_size=None,
+    )
+    assert first.message.artifact["runtime"]["side_effect_serialized"] is True
+    assert second.message.artifact["runtime"]["cache_hit"] is True
+    assert second.message.artifact["runtime"]["side_effect_serialized"] is True
+
+
+def test_trim_success_updates_trimmed_chars_and_guards_empty_artifact_read_prefix():
+    import json
+
+    from focus_agent.capabilities.tool_execution import (
+        _compact_existing_artifact_read,
+        trim_success,
+    )
+
+    unretrievable, runtime_info, _ = trim_success(
+        "x" * 2000,
+        tool_name="web_fetch",
+        tool_call_id="call-unret",
+        context_budget=ContextBudget(tool_observation_token_limit=64, chars_per_token=4),
+        max_chars=256,
+        observation_saver=None,
+    )
+    assert runtime_info["observation_trimmed_chars"] == len(unretrievable)
+
+    artifact_payload = json.dumps(
+        {
+            "artifact_id": "tool-observation://web_fetch/call-1",
+            "offset": 0,
+            "content": "evidence " * 200,
+            "total_chars": 1800,
+            "next_offset": None,
+            "truncated": False,
+        }
+    )
+    compacted, compacted_runtime, _ = trim_success(
+        artifact_payload,
+        tool_name="artifact_read",
+        tool_call_id="call-art",
+        context_budget=ContextBudget(tool_observation_token_limit=128, chars_per_token=4),
+        max_chars=512,
+    )
+    assert compacted_runtime["observation_existing_artifact"] is True
+    assert compacted_runtime["observation_trimmed_chars"] == len(compacted)
+
+    # When even 1 char of non-empty content cannot fit inside the tiny cap, return None
+    # rather than emitting a zero-progress page with content="" and next_offset==offset.
+    tiny = _compact_existing_artifact_read(
+        artifact_payload,
+        context_budget=ContextBudget(tool_observation_token_limit=128, chars_per_token=4),
+        max_chars=len(
+            json.dumps(
+                {
+                    "artifact_id": "tool-observation://web_fetch/call-1",
+                    "offset": 0,
+                    "content": "",
+                    "total_chars": 1800,
+                    "next_offset": 0,
+                    "truncated": True,
+                },
+                separators=(",", ":"),
+            )
+        ),
+    )
+    assert tiny is None
+
+
+def test_tool_manifest_normalizes_operation_string_metadata_fields():
+    from focus_agent.capabilities.tool_manifest import normalize_tool_metadata
+
+    normalized = normalize_tool_metadata(
+        name="custom_tool",
+        metadata={
+            "operation_id": "  op-1  ",
+            "execution_version": " v2 ",
+            "superseded_by": "   ",
+        },
+    )
+    assert normalized["operation_id"] == "op-1"
+    assert normalized["execution_version"] == "v2"
+    assert "superseded_by" not in normalized

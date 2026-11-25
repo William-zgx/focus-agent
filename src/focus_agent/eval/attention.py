@@ -3,8 +3,23 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 from typing import Any
 
-from focus_agent.services import attention as attention_service
 from focus_agent.services.attention import build_attention_snapshot
+from focus_agent.services.attention.state_extract import (
+    DEGRADED_STATUSES,
+    FAILURE_STATUSES,
+    HANDOFF_FAILURE_STATUSES,
+    PENDING_STATUSES,
+    QUIET_TASK_STATUSES,
+    QUIET_TOOL_FALLBACK_STATUSES,
+    SUCCESS_STATUSES,
+    get_field,
+    identifier,
+    interrupts,
+    merge_records,
+    records,
+    state_value,
+    status_of,
+)
 
 ATTENTION_EVALUATION_LIMITATION = (
     "Review units are deterministic proxies based on canonical record counts, not "
@@ -12,103 +27,61 @@ ATTENTION_EVALUATION_LIMITATION = (
     "when required actionable/failure sources lose policy or evidence visibility."
 )
 
-_PENDING = {"awaiting_approval", "awaiting_review", "pending", "proposed", "requested"}
-_FAILURE = {"blocked", "error", "errored", "failed", "failure", "timed_out", "timeout"}
-_DEGRADED = {"degraded", "degraded_answer", "partial"}
-
-
-def _get(value: Any, key: str, default: Any = None) -> Any:
-    if isinstance(value, Mapping):
-        return value.get(key, default)
-    return getattr(value, key, default)
-
-
-def _state_value(state: Any, key: str, default: Any = None) -> Any:
-    return attention_service._state_value(state, key, default)
-
-
-def _status(value: Any) -> str:
-    return attention_service._status(value)
-
-
-def _identifier(value: Any, *names: str) -> str:
-    return attention_service._identifier(value, *names)
-
-
-def _records(value: Any) -> list[Any]:
-    return attention_service._records(value)
-
 
 def _required_sources(state: Any, thread_id: str) -> dict[tuple[str, str], str]:
     required: dict[tuple[str, str], str] = {}
-    for action in _records(_state_value(state, "branch_actions", [])):
-        status = _status(action)
-        if status in _FAILURE or (
-            status in _PENDING and _get(action, "recommendation_user_visible") is not False
+    for action in records(state_value(state, "branch_actions", [])):
+        status = status_of(action)
+        if status in FAILURE_STATUSES or (
+            status in PENDING_STATUSES
+            and get_field(action, "recommendation_user_visible") is not False
         ):
-            source_id = _identifier(action, "action_id") or "branch-action"
-            level = "notify" if status in _FAILURE else "ask"
+            source_id = identifier(action, "action_id") or "branch-action"
+            level = "notify" if status in FAILURE_STATUSES else "ask"
             required[("branch_action", source_id)] = level
-    for index, interrupt in enumerate(attention_service._interrupts(state)):
+    for index, interrupt in enumerate(interrupts(state)):
         required[
             (
                 "interrupt",
-                _identifier(interrupt, "interrupt_id", "tool_call_id") or f"interrupt-{index}",
+                identifier(interrupt, "interrupt_id", "tool_call_id") or f"interrupt-{index}",
             )
         ] = "ask"
 
-    for kind, source_id, status, _record in attention_service._merge_records(state, thread_id):
-        if status in _PENDING:
+    for kind, source_id, status, _record in merge_records(state, thread_id):
+        if status in PENDING_STATUSES:
             required[(kind, source_id)] = "ask"
 
-    decision_summary = _state_value(state, "branch_decision_summary", {})
-    handoff_decision = _get(decision_summary, "latest_decision")
-    handoff_metadata = _get(handoff_decision, "metadata", {})
-    handoff_status = str(_get(handoff_metadata, "handoff_run_status", "") or "").lower()
-    handoff_error = str(_get(handoff_decision, "error", "") or "")
+    decision_summary = state_value(state, "branch_decision_summary", {})
+    handoff_decision = get_field(decision_summary, "latest_decision")
+    handoff_metadata = get_field(handoff_decision, "metadata", {})
+    handoff_status = str(get_field(handoff_metadata, "handoff_run_status", "") or "").lower()
+    handoff_error = str(get_field(handoff_decision, "error", "") or "")
     if handoff_decision and (
-        handoff_status in _FAILURE
-        or (
-            handoff_error
-            and handoff_status
-            not in {"complete", "completed", "done", "ok", "recovered", "succeeded", "success"}
-        )
+        handoff_status in HANDOFF_FAILURE_STATUSES
+        or (handoff_error and handoff_status not in SUCCESS_STATUSES)
     ):
-        run_id = str(_get(handoff_metadata, "handoff_run_id") or "")
-        source_id = run_id or _identifier(handoff_decision, "decision_id") or f"{thread_id}:handoff"
+        run_id = str(get_field(handoff_metadata, "handoff_run_id") or "")
+        source_id = run_id or identifier(handoff_decision, "decision_id") or f"{thread_id}:handoff"
         required[("branch_handoff", source_id)] = "notify"
 
-    task = _state_value(state, "task_outcome")
-    outcomes = _records(_state_value(state, "tool_outcomes", []))
-    current = task or (outcomes[-1] if outcomes else None)
+    task = state_value(state, "task_outcome")
+    tool_outcomes = records(state_value(state, "tool_outcomes", []))
+    current = task or (tool_outcomes[-1] if tool_outcomes else None)
     if current is not None:
-        status = _status(current)
+        status = status_of(current)
+        quiet_statuses = QUIET_TASK_STATUSES if task else QUIET_TOOL_FALLBACK_STATUSES
         if (
-            status in _FAILURE | _DEGRADED
-            or _get(current, "degraded_reason")
-            or status
-            not in {
-                "answered",
-                "complete",
-                "completed",
-                "done",
-                "ok",
-                "recovered",
-                "succeeded",
-                "success",
-                "in_progress",
-                "pending",
-                "queued",
-                "running",
-                "started",
-            }
+            status in FAILURE_STATUSES | DEGRADED_STATUSES
+            or get_field(current, "degraded_reason")
+            or get_field(current, "degradation_reason")
+            or status not in quiet_statuses
         ):
             required[
                 (
                     "task_outcome",
                     f"{thread_id}:task-outcome"
                     if task
-                    else _identifier(current, "outcome_id", "tool_call_id")
+                    else identifier(current, "outcome_id", "tool_call_id")
                     or f"{thread_id}:tool-outcome",
                 )
             ] = "notify"
@@ -117,11 +90,11 @@ def _required_sources(state: Any, thread_id: str) -> dict[tuple[str, str], str]:
 
 def _baseline_units(state: Any) -> int:
     return (
-        len(_records(_state_value(state, "messages", [])))
-        + len(_records(_state_value(state, "tool_outcomes", [])))
-        + len(_records(_state_value(state, "branch_actions", [])))
-        + len(attention_service._interrupts(state))
-        + len(attention_service._merge_records(state, str(_state_value(state, "thread_id", ""))))
+        len(records(state_value(state, "messages", [])))
+        + len(records(state_value(state, "tool_outcomes", [])))
+        + len(records(state_value(state, "branch_actions", [])))
+        + len(interrupts(state))
+        + len(merge_records(state, str(state_value(state, "thread_id", ""))))
     )
 
 
@@ -170,7 +143,7 @@ def evaluate_attention_workbench(cases: Iterable[Mapping[str, Any]]) -> dict[str
     for case in cases:
         case_id = str(case.get("id") or f"case-{len(results) + 1}")
         state = case["state"]
-        thread_id = str(case.get("thread_id") or _state_value(state, "thread_id") or case_id)
+        thread_id = str(case.get("thread_id") or state_value(state, "thread_id") or case_id)
         snapshot = build_attention_snapshot(
             thread_id=thread_id,
             state=state,

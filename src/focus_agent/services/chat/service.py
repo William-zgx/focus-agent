@@ -658,9 +658,9 @@ class ChatService(
             kind="chat.resume",
         )
 
-    def get_thread_state(
+    def _load_thread_state(
         self, *, thread_id: str, user_id: str, request_id: str | None = None
-    ) -> dict[str, Any]:
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
         # One strict checkpoint read feeds context resolution, interrupts and the
         # payload; _context_for_thread runs the access check before backfill.
         snapshot = self._safe_snapshot(thread_id, strict=True)
@@ -676,7 +676,7 @@ class ChatService(
             settings=self.runtime.settings,
             request_id=request_id,
         )
-        return self._response_payload(
+        payload = self._response_payload(
             thread_id=thread_id,
             user_id=user_id,
             context=context,
@@ -685,6 +685,31 @@ class ChatService(
             trace_correlation=trace_correlation,
             values=values,
         )
+        return payload, values
+
+    def get_thread_state(
+        self, *, thread_id: str, user_id: str, request_id: str | None = None
+    ) -> dict[str, Any]:
+        payload, _ = self._load_thread_state(
+            thread_id=thread_id,
+            user_id=user_id,
+            request_id=request_id,
+        )
+        return payload
+
+    def get_thread_attention_state(
+        self, *, thread_id: str, user_id: str, request_id: str | None = None
+    ) -> dict[str, Any]:
+        payload, values = self._load_thread_state(
+            thread_id=thread_id,
+            user_id=user_id,
+            request_id=request_id,
+        )
+        return {
+            **payload,
+            "active_goal": values.get("active_goal", ""),
+            "task_brief": values.get("task_brief", ""),
+        }
 
     def _select_skills_for_message(
         self,

@@ -391,3 +391,266 @@ def test_action_status_cursor_is_bounded():
 
     reviewed = _review(service, state)
     assert len(reviewed.action_statuses) == 512
+
+
+def test_cursor_merge_past_512_outcomes_does_not_loop_or_regress():
+    service = _service()
+    state = _state()
+    state["tool_outcomes"] = [
+        {"outcome_id": f"o-{index}", "tool_name": "search", "status": "succeeded"}
+        for index in range(512)
+    ]
+    _review(service, state)
+    assert _snapshot(service, state).diff.new_outcome_count == 0
+
+    older = _snapshot(service, state).current_cursor
+    state["tool_outcomes"].append(
+        {"outcome_id": "o-512", "tool_name": "search", "status": "succeeded"}
+    )
+    before_review = _snapshot(service, state)
+    assert before_review.diff.new_outcome_count == 1
+
+    reviewed = _review(service, state)
+    assert len(reviewed.seen_outcome_ids) == 512
+    assert reviewed.seen_outcome_ids[0] == "o-1"
+    assert reviewed.seen_outcome_ids[-1] == "o-512"
+
+    after_review = _snapshot(service, state)
+    assert after_review.diff.new_outcome_count == 0
+    assert after_review.current_cursor.reviewed_at == reviewed.reviewed_at
+
+    # Stale out-of-order review past 512 outcomes must not evict o-1 or loop.
+    stale_merged = service.review(
+        tenant_id="tenant",
+        user_id="user",
+        thread_id="thread",
+        state=state,
+        presented_cursor=older,
+    )
+    assert stale_merged.seen_outcome_ids == reviewed.seen_outcome_ids
+    assert _snapshot(service, state).diff.new_outcome_count == 0
+
+
+def test_first_review_deduplicates_outcomes_and_reordered_frontier_keeps_reviewed_at():
+    from focus_agent.core.attention import AttentionCursor
+
+    service = _service()
+    state = _state()
+    state["tool_outcomes"] = [
+        {"outcome_id": "o-1", "status": "succeeded"},
+        {"outcome_id": "o-2", "status": "succeeded"},
+    ]
+    reviewed = service.review(
+        tenant_id="tenant",
+        user_id="user",
+        thread_id="thread",
+        state=state,
+        presented_cursor=AttentionCursor(
+            last_message_id="m2",
+            seen_outcome_ids=["o-2", "o-1", "o-2"],
+            action_statuses={"action-1": "executed"},
+        ),
+    )
+    assert reviewed.seen_outcome_ids == ["o-1", "o-2"]
+    assert _snapshot(service, state).current_cursor.reviewed_at == reviewed.reviewed_at
+
+
+def test_action_eviction_past_512_is_deterministic_and_preserves_newest():
+    service = _service()
+    state = _state()
+    state["branch_actions"] = [
+        {"action_id": f"action-{index}", "status": "executed"} for index in range(512)
+    ]
+    _review(service, state)
+
+    state["branch_actions"].append({"action_id": "action-512", "status": "pending"})
+    reviewed = _review(service, state)
+    assert list(reviewed.action_statuses)[0] == "action-1"
+    assert list(reviewed.action_statuses)[-1] == "action-512"
+    assert reviewed.action_statuses["action-512"] == "pending"
+    assert _snapshot(service, state).diff.action_transition_count == 0
+
+
+def test_awaiting_merge_review_outranks_stale_rejected_merge_decision():
+    from copy import deepcopy
+    from types import SimpleNamespace
+
+    from focus_agent.core.branching import (
+        BranchRecord,
+        BranchRole,
+        BranchStatus,
+        MergeProposal,
+    )
+    from focus_agent.services.branches.merge import BranchMergeCoordinator
+
+    service = _service()
+    state = _state()
+    state["branch_meta"] = {"branch_id": "branch-1", "branch_status": "awaiting_merge_review"}
+    state["merge_decision"] = {"approved": False, "rationale": "Old rejection"}
+    state["merge_proposal"] = {"proposal_id": "merge-2", "summary": "Revised merge proposal"}
+
+    snapshot = _snapshot(service, state)
+    assert snapshot.policy.level == "ask"
+    assert snapshot.policy.reasons[0].code == "proposal_pending"
+    assert snapshot.resume.next_action is not None
+    assert snapshot.resume.next_action.kind == "proposal"
+    assert snapshot.resume.next_action.text == "Revised merge proposal"
+
+    # Also verify MergeDecision.rationale surfaces when the branch IS merged.
+    state["branch_meta"]["branch_status"] = "merged"
+    state["merge_decision"] = {"approved": True, "rationale": "Adopted benchmark findings"}
+    merged_snapshot = _snapshot(service, state)
+    assert merged_snapshot.resume.decisions[0].text == "Adopted benchmark findings"
+
+    # Verify BranchMergeCoordinator.prepare_merge_proposal clears merge_decision in graph state.
+    record = BranchRecord(
+        branch_id="branch-1",
+        root_thread_id="root-1",
+        parent_thread_id="root-1",
+        child_thread_id="child-1",
+        return_thread_id="root-1",
+        owner_user_id="user-1",
+        branch_name="Retry branch",
+        branch_role=BranchRole.DEEP_DIVE,
+        branch_depth=1,
+        branch_status=BranchStatus.DISCARDED,
+    )
+    updates: list[dict] = []
+
+    class _FakeGraph:
+        def get_state(self, _cfg):
+            return SimpleNamespace(
+                values={
+                    "branch_meta": {"branch_status": "discarded"},
+                    "merge_decision": {"approved": False, "rationale": "stale"},
+                }
+            )
+
+        def update_state(self, _cfg, payload, **_kwargs):
+            updates.append(deepcopy(payload))
+
+    class _FakeRepo:
+        def __init__(self):
+            self.rec = record
+
+        def update_status(self, _branch_id, status):
+            self.rec = self.rec.model_copy(update={"branch_status": status})
+
+        def get(self, _branch_id):
+            return self.rec
+
+        def save_merge_proposal(self, _branch_id, _proposal):
+            pass
+
+    fake_branch_service = SimpleNamespace(
+        graph=_FakeGraph(),
+        repo=_FakeRepo(),
+        proposal_model=None,
+        proposal_generator=lambda *_args, **_kwargs: MergeProposal(summary="Fresh proposal"),
+        _require_child_branch_record=lambda **_kwargs: record,
+        _ensure_branch_not_merged=lambda _rec: None,
+        _persist_branch_findings_to_branch_memory=lambda **_kwargs: [],
+        _branch_meta_payload_from_record=lambda rec, existing_meta=None: {
+            **(existing_meta or {}),
+            "branch_status": rec.branch_status.value,
+        },
+    )
+    BranchMergeCoordinator(fake_branch_service).prepare_merge_proposal(
+        child_thread_id="child-1", user_id="user-1"
+    )
+    assert updates[-1]["merge_decision"] is None
+    assert updates[-1]["merge_proposal"]["summary"] == "Fresh proposal"
+
+
+def test_degradation_reason_triggers_notify_and_skipped_tool_fallback_is_quiet():
+    service = _service()
+    state = _state()
+    state["task_outcome"] = {"status": "answered", "degradation_reason": "partial evidence"}
+    degraded = _snapshot(service, state)
+    assert degraded.policy.level == "notify"
+    assert degraded.policy.reasons[0].code == "task_outcome_degraded"
+
+    skipped_state = _state()
+    skipped_state["task_outcome"] = None
+    skipped_state["tool_outcomes"] = [{"outcome_id": "skip-1", "status": "skipped"}]
+    skipped = _snapshot(service, skipped_state)
+    assert skipped.policy.level == "quiet"
+
+
+@pytest.mark.parametrize("handoff_status", ["interrupted", "reconciliation_required"])
+def test_branch_handoff_interrupted_and_reconciliation_required_notify(handoff_status):
+    service = _service()
+    state = _state()
+    state["branch_decision_summary"] = {
+        "latest_decision": {
+            "decision_id": "decision-1",
+            "error": "",
+            "metadata": {"handoff_run_id": "run-9", "handoff_run_status": handoff_status},
+        }
+    }
+    snapshot = _snapshot(service, state)
+    assert snapshot.policy.level == "notify"
+    assert snapshot.policy.reasons[0].code == "branch_handoff_failed"
+    assert snapshot.resume.next_action is not None
+    assert snapshot.resume.next_action.status == handoff_status
+
+
+def test_single_dict_and_langgraph_interrupt_objects_are_unwrapped():
+    from types import SimpleNamespace
+
+    service = _service()
+    single_dict_state = _state()
+    single_dict_state["interrupts"] = {"interrupt_id": "single-int-1", "tool_name": "apply_patch"}
+    snap1 = _snapshot(service, single_dict_state)
+    assert snap1.policy.level == "ask"
+    assert snap1.resume.next_action is not None
+    assert snap1.resume.next_action.source_id == "single-int-1"
+
+    wrapped_state = _state()
+    wrapped_state["__interrupt__"] = [SimpleNamespace(value={"tool_call_id": "tc-wrapped-1"})]
+    snap2 = _snapshot(service, wrapped_state)
+    assert snap2.policy.level == "ask"
+    assert snap2.resume.next_action is not None
+    assert snap2.resume.next_action.source_id == "tc-wrapped-1"
+
+
+def test_messages_without_ids_do_not_loop_with_positive_new_message_count():
+    service = _service()
+    idless_state = _state()
+    idless_state["messages"] = [
+        {"type": "human", "content": "No id user"},
+        {"type": "ai", "content": "No id assistant"},
+    ]
+    _review(service, idless_state)
+    after = _snapshot(service, idless_state)
+    assert after.diff.first_visit is False
+    assert after.diff.new_message_count == 0
+
+    mixed_state = _state()
+    mixed_state["messages"].append({"type": "ai", "content": "Trailing idless"})
+    _review(service, mixed_state)
+    assert _snapshot(service, mixed_state).diff.new_message_count == 0
+
+
+def test_ask_items_and_evidence_outrank_large_batches_of_failed_actions():
+    service = _service()
+    state = _state()
+    state["branch_actions"] = [
+        {"action_id": f"failed-{index}", "status": "failed"} for index in range(70)
+    ]
+    state["interrupts"] = [{"interrupt_id": "urgent-approval"}]
+
+    snapshot = _snapshot(service, state)
+    assert snapshot.policy.level == "ask"
+    assert snapshot.resume.open_items[0].source_id == "urgent-approval"
+    assert any(item.source_id == "urgent-approval" for item in snapshot.resume.evidence)
+
+
+def test_goal_falls_back_to_task_outcome_user_goal_before_messages():
+    service = _service()
+    state = _state()
+    state["task_outcome"] = {"status": "answered", "user_goal": "Original durable user goal"}
+    state["messages"] = [{"id": "m200", "type": "human", "content": "Later truncated message"}]
+
+    snapshot = _snapshot(service, state)
+    assert snapshot.resume.goal == "Original durable user goal"

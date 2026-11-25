@@ -155,13 +155,17 @@ def tool_outcome_from_message(
         "outcome_id": outcome_id,
         "tool_call_id": tool_call_id,
         "tool_name": tool_name,
-        "operation_fingerprint": _operation_fingerprint(runtime_info),
+        "operation_fingerprint": normalize_operation_fingerprint(
+            runtime_info.get("operation_fingerprint")
+        ),
         "operation_fingerprint_redacted_args": bool(
             runtime_info.get("operation_fingerprint_redacted_args")
         ),
-        "operation_id": _operation_metadata_value(runtime_info, "operation_id"),
-        "execution_version": _operation_metadata_value(runtime_info, "execution_version"),
-        "superseded_by": _operation_metadata_value(runtime_info, "superseded_by"),
+        "operation_id": normalize_operation_metadata_value(runtime_info.get("operation_id")),
+        "execution_version": normalize_operation_metadata_value(
+            runtime_info.get("execution_version")
+        ),
+        "superseded_by": normalize_operation_metadata_value(runtime_info.get("superseded_by")),
         "status": status,
         "turn_id": resolved_turn_id,
         "human_turn_index": resolved_human_turn_index,
@@ -183,19 +187,17 @@ def tool_outcome_from_message(
     }
 
 
-def _operation_fingerprint(runtime_info: Mapping[str, Any]) -> str | None:
-    value = runtime_info.get("operation_fingerprint")
+def normalize_operation_fingerprint(value: Any) -> str | None:
     if not isinstance(value, str):
         return None
     return value if re.fullmatch(r"[0-9a-f]{64}", value) else None
 
 
-def _operation_metadata_value(runtime_info: Mapping[str, Any], key: str) -> str | None:
-    value = runtime_info.get(key)
+def normalize_operation_metadata_value(value: Any) -> str | None:
     if not isinstance(value, str):
         return None
-    value = value.strip()
-    return value if value and len(value) <= 128 else None
+    normalized = value.strip()
+    return normalized if normalized and len(normalized) <= 128 else None
 
 
 def runtime_payload_from_tool_outcome(tool_outcome: Mapping[str, Any]) -> dict[str, Any]:
@@ -281,6 +283,21 @@ def build_task_outcome(
         status = "answered"
         answer_basis = "verified_evidence" if evidence_count else "direct_answer"
 
+    operation_id = normalize_operation_metadata_value(contract.get("operation_id"))
+    execution_version = normalize_operation_metadata_value(contract.get("execution_version"))
+    raw_superseded = contract.get("superseded_execution_versions")
+    superseded_execution_versions: list[str] = []
+    if isinstance(raw_superseded, Sequence) and not isinstance(
+        raw_superseded, (str, bytes, bytearray)
+    ):
+        superseded_execution_versions = list(
+            dict.fromkeys(
+                normalized
+                for item in raw_superseded
+                if (normalized := normalize_operation_metadata_value(item)) is not None
+            )
+        )[:32]
+
     return {
         "status": status,
         "user_goal": str(user_goal or contract.get("user_query") or "").strip(),
@@ -294,19 +311,11 @@ def build_task_outcome(
             failed_outcomes=failed_outcomes,
         ),
         "evidence_count": evidence_count,
+        **({"operation_id": operation_id} if operation_id is not None else {}),
+        **({"execution_version": execution_version} if execution_version is not None else {}),
         **(
-            {"operation_id": contract["operation_id"]}
-            if contract.get("operation_id") is not None
-            else {}
-        ),
-        **(
-            {"execution_version": contract["execution_version"]}
-            if contract.get("execution_version") is not None
-            else {}
-        ),
-        **(
-            {"superseded_execution_versions": list(contract["superseded_execution_versions"])}
-            if isinstance(contract.get("superseded_execution_versions"), list)
+            {"superseded_execution_versions": superseded_execution_versions}
+            if superseded_execution_versions
             else {}
         ),
         "tool_outcome_ids": [
@@ -691,6 +700,8 @@ __all__ = [
     "ToolOutcomeStatus",
     "build_task_outcome",
     "build_tool_outcomes_from_messages",
+    "normalize_operation_fingerprint",
+    "normalize_operation_metadata_value",
     "payload_failure",
     "runtime_payload_from_tool_outcome",
     "tool_outcome_from_message",

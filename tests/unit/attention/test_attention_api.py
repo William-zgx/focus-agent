@@ -99,3 +99,66 @@ def test_attention_review_accepts_missing_tenant_and_periods(monkeypatch, tmp_pa
     after = client.get("/v1/threads/root-1/attention", headers=owner_headers)
     assert after.status_code == 200
     assert after.json()["diff"]["first_visit"] is False
+
+
+def test_attention_api_propagates_durable_active_goal_without_altering_thread_state_contract(
+    monkeypatch, tmp_path
+):
+    from types import SimpleNamespace
+
+    from focus_agent.services.chat.service import ChatService
+
+    client, settings = _build_client(monkeypatch, tmp_path)
+    client.app.state.runtime.store = InMemoryStore()
+    owner_headers = _auth_header(settings, user_id="owner-1", tenant_id="tenant-a")
+
+    base_chat = client.app.state.chat_service
+
+    def _attention_state(*, thread_id: str, user_id: str, request_id: str | None = None):
+        payload = base_chat.get_thread_state(
+            thread_id=thread_id, user_id=user_id, request_id=request_id
+        )
+        return {
+            **payload,
+            "active_goal": "Durable thread goal",
+            "task_brief": "Fallback brief",
+            "messages": [{"id": "m99", "type": "human", "content": "Recent truncated message"}],
+        }
+
+    base_chat.get_thread_attention_state = _attention_state
+
+    response = client.get("/v1/threads/root-1/attention", headers=owner_headers)
+    assert response.status_code == 200
+    assert response.json()["resume"]["goal"] == "Durable thread goal"
+
+    # Verify ChatService.get_thread_attention_state enriches checkpoint values while
+    # ChatService.get_thread_state keeps the exact public ThreadStateResponse keys.
+    service = object.__new__(ChatService)
+    service.runtime = SimpleNamespace(settings=settings)
+    checkpoint_values = {
+        "active_goal": "Checkpoint active goal",
+        "task_brief": "Checkpoint task brief",
+        "messages": [],
+    }
+    service._safe_snapshot = lambda thread_id, strict=False: SimpleNamespace(
+        values=checkpoint_values, interrupts=[]
+    )
+    service._snapshot_values = lambda snap: dict(snap.values)
+    service._snapshot_interrupts = lambda snap: list(snap.interrupts)
+    service._context_for_thread = lambda *, thread_id, user_id, values=None: (
+        SimpleNamespace(root_thread_id=thread_id),
+        None,
+        values,
+    )
+    service._response_payload = lambda **kwargs: {
+        "thread_id": kwargs["thread_id"],
+        "messages": [],
+    }
+
+    public_state = service.get_thread_state(thread_id="root-1", user_id="owner-1")
+    attention_state = service.get_thread_attention_state(thread_id="root-1", user_id="owner-1")
+
+    assert "active_goal" not in public_state
+    assert "task_brief" not in public_state
+    assert attention_state["active_goal"] == "Checkpoint active goal"
+    assert attention_state["task_brief"] == "Checkpoint task brief"

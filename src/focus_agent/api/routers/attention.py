@@ -22,8 +22,11 @@ async def _thread_state(
     principal: Principal,
     thread_id: str,
 ):
+    loader = getattr(chat, "get_thread_attention_state", None)
+    if not callable(loader):
+        loader = chat.get_thread_state
     return await run_sync_route_call(
-        chat.get_thread_state,
+        loader,
         thread_id=thread_id,
         user_id=principal.user_id,
         request_id=getattr(request.state, "request_id", None),

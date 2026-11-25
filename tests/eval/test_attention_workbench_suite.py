@@ -267,13 +267,14 @@ def test_state_normalization_matches_production_projection(variant):
     assert case["baseline_units"] > 0
 
 
-def test_handoff_timeout_has_required_notify_and_evidence():
+@pytest.mark.parametrize("handoff_status", ["timeout", "interrupted", "reconciliation_required"])
+def test_handoff_failure_statuses_have_required_notify_and_evidence(handoff_status):
     state = _state("handoff")
     state["branch_decision_summary"] = {
         "latest_decision": {
             "decision_id": "decision-1",
             "error": "",
-            "metadata": {"handoff_run_id": "run-1", "handoff_run_status": "timeout"},
+            "metadata": {"handoff_run_id": "run-1", "handoff_run_status": handoff_status},
         }
     }
     report = evaluate_attention_workbench([{"id": "handoff", "state": state}])
@@ -284,6 +285,28 @@ def test_handoff_timeout_has_required_notify_and_evidence():
     assert case["recalled_source_count"] == 1
     assert case["evidence_covered_source_count"] == 1
     assert case["passed"] is True
+
+
+def test_eval_matches_degradation_reason_and_skipped_tool_fallback():
+    degraded = _state("degraded")
+    degraded["task_outcome"] = {"status": "answered", "degradation_reason": "insufficient evidence"}
+    skipped = _state("skipped")
+    skipped["task_outcome"] = None
+    skipped["tool_outcomes"] = [{"outcome_id": "o-skip", "status": "skipped"}]
+
+    report = evaluate_attention_workbench(
+        [
+            {"id": "degraded", "state": degraded},
+            {"id": "skipped", "state": skipped},
+        ]
+    )
+    degraded_case, skipped_case = report["cases"]
+    assert degraded_case["policy"] == "notify"
+    assert degraded_case["required_level"] == "notify"
+    assert degraded_case["passed"] is True
+    assert skipped_case["policy"] == "quiet"
+    assert skipped_case["required_level"] == "quiet"
+    assert skipped_case["passed"] is True
 
 
 def test_tool_call_id_interrupt_uses_stable_identity():

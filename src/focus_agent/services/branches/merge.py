@@ -86,6 +86,7 @@ class BranchMergeCoordinator:
                 child_config,
                 {
                     "merge_proposal": proposal.model_dump(mode="json"),
+                    "merge_decision": None,
                     "branch_meta": svc._branch_meta_payload_from_record(
                         updated_record,
                         existing_meta=dict(values.get("branch_meta") or {}),
