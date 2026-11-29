@@ -14,6 +14,7 @@ from focus_agent.memory.models import (
 from focus_agent.memory.service import MemoryService
 from focus_agent.repositories.postgres_schema import _MIGRATIONS, SCHEMA_VERSION
 from focus_agent.services.coordination import (
+    BackgroundJobClaim,
     BackgroundJobSpec,
     InMemoryBackgroundJobDeduperBackend,
     PostgresBackgroundJobDeduperBackend,
@@ -347,6 +348,131 @@ def test_postgres_replace_while_running_coalesces_and_requeues_on_success() -> N
     assert "claimed_until = NULL" in succeed_sql
     assert "claim_token = NULL" in succeed_sql
     assert "last_error = NULL" in succeed_sql
+
+
+def test_in_memory_failed_final_attempt_with_requeue_resets_job() -> None:
+    backend = InMemoryBackgroundJobDeduperBackend(retry_base_delay_seconds=0.0)
+    first_spec = BackgroundJobSpec(
+        kind="memory_embedding",
+        key="memory:memory_embedding:mem-final-retry",
+        payload={"revision": 1},
+        max_attempts=3,
+        dedupe_policy="replace",
+    )
+    replacement_spec = BackgroundJobSpec(
+        kind="memory_embedding",
+        key=first_spec.key,
+        payload={"revision": 2},
+        max_attempts=3,
+        dedupe_policy="replace",
+    )
+
+    assert backend.enqueue_job(first_spec) is True
+    for attempt in (1, 2):
+        claimed = backend.claim_next_job(
+            allowed_kinds=("memory_embedding",), claim_ttl_seconds=30.0
+        )
+        assert claimed is not None
+        _, claim = claimed
+        assert claim.attempt == attempt
+        backend.mark_job_claim_failed(first_spec.key, claim, f"transient {attempt}")
+
+    final_claimed = backend.claim_next_job(
+        allowed_kinds=("memory_embedding",), claim_ttl_seconds=30.0
+    )
+    assert final_claimed is not None
+    _, final_claim = final_claimed
+    assert final_claim.attempt == 3
+
+    assert backend.enqueue_job(replacement_spec) is True
+    backend.mark_job_claim_failed(first_spec.key, final_claim, "final error")
+
+    job = backend._jobs[first_spec.key]
+    assert job.status == "pending"
+    assert job.attempt == 0
+    assert job.requeue_requested is False
+    assert job.claim is None
+    assert job.claimed_until == 0.0
+    assert job.last_error is None
+    assert job.last_failed_at == 0.0
+    assert job.dead_lettered_at == 0.0
+    snapshot = backend.snapshot()
+    assert snapshot["job_pending_total"] == 1
+    assert snapshot["job_retrying_total"] == 0
+    assert snapshot["job_dead_lettered_total"] == 0
+
+    backend.mark_job_claim_succeeded(first_spec.key, final_claim)
+    assert backend.snapshot()["job_pending_total"] == 1
+
+    reclaimed = backend.claim_next_job(allowed_kinds=("memory_embedding",), claim_ttl_seconds=30.0)
+    assert reclaimed is not None
+    replacement, replacement_claim = reclaimed
+    assert replacement.payload == {"revision": 2}
+    assert replacement_claim.attempt == 1
+    assert replacement_claim.claim_token != final_claim.claim_token
+
+
+def test_postgres_failed_final_attempt_with_requeue_resets_job() -> None:
+    executed: list[tuple[str, Any]] = []
+
+    class FakeCursor:
+        def __enter__(self) -> FakeCursor:
+            return self
+
+        def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> bool:
+            return False
+
+        def execute(self, sql: str, params: Any = None) -> None:
+            executed.append((" ".join(sql.split()), params))
+
+    class FakeConnection:
+        def __enter__(self) -> FakeConnection:
+            return self
+
+        def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> bool:
+            return False
+
+        def cursor(self) -> FakeCursor:
+            return FakeCursor()
+
+    class Provider:
+        def connect(self, *, row_factory: Any = None) -> FakeConnection:
+            del row_factory
+            return FakeConnection()
+
+    backend = PostgresBackgroundJobDeduperBackend(
+        "postgresql://example",
+        owner="worker-pg",
+        connection_provider=Provider(),
+    )
+    key = "memory:memory_embedding:mem-pg-final-retry"
+    # requeue_requested represents a replacement enqueued during attempt 3/3.
+    final_claim = BackgroundJobClaim(claim_token="claim-3", owner="worker-pg", attempt=3)
+
+    backend.mark_job_claim_failed(key, final_claim, "final error")
+
+    statement = executed[0][0]
+    assert "WHEN requeue_requested THEN 'pending'" in statement
+    assert statement.index("WHEN requeue_requested THEN 'pending'") < statement.index(
+        "WHEN attempt >= max_attempts THEN 'dead_lettered'"
+    )
+    assert "requeue_requested = FALSE" in statement
+    assert "attempt = CASE WHEN requeue_requested THEN 0 ELSE attempt END" in statement
+    assert (
+        "run_at = CASE WHEN requeue_requested THEN now() WHEN attempt >= max_attempts THEN run_at"
+    ) in statement
+    assert "last_error = CASE WHEN requeue_requested THEN NULL ELSE %s END" in statement
+    assert "last_failed_at = CASE WHEN requeue_requested THEN NULL ELSE now() END" in statement
+    assert (
+        "dead_lettered_at = CASE WHEN requeue_requested THEN NULL "
+        "WHEN attempt >= max_attempts THEN COALESCE(dead_lettered_at, now()) ELSE NULL END"
+    ) in statement
+    assert "claimed_by = NULL" in statement
+    assert "claimed_until = NULL" in statement
+    assert "claim_token = NULL" in statement
+    assert "WHERE job_key = %s AND claimed_by = %s AND claim_token = %s" in statement
+    assert "AND status = 'running'" in statement
+    assert executed[0][1][2:] == ("final error", key, "worker-pg", "claim-3")
 
 
 def test_memory_service_enqueue_returns_actual_boolean_and_falls_back_when_rejected(

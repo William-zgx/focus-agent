@@ -241,7 +241,18 @@ class InMemoryBackgroundJobDeduperBackend:
         with self._lock:
             job = self._jobs.get(key)
             if job is not None and job.claim == claim and job.status == "running":
-                if job.attempt >= job.spec.max_attempts:
+                if job.requeue_requested:
+                    job.status = "pending"
+                    job.requeue_requested = False
+                    job.attempt = 0
+                    job.claim = None
+                    job.claimed_until = 0.0
+                    job.last_error = None
+                    job.last_failed_at = 0.0
+                    job.dead_lettered_at = 0.0
+                    job.spec = replace(job.spec, run_at=datetime.now(UTC))
+                    job.updated_at = now
+                elif job.attempt >= job.spec.max_attempts:
                     self._dead_letter_memory_job(job, str(error)[:4000], now)
                 else:
                     self._retry_memory_job(job, str(error)[:4000], now)
