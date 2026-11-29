@@ -232,10 +232,17 @@ class PostgresBackgroundJobDeduperBackend(_PostgresCoordinationBackend):
                     """
                     UPDATE focus_background_jobs
                     SET status = CASE
+                            WHEN requeue_requested THEN 'pending'
                             WHEN attempt >= max_attempts THEN 'dead_lettered'
                             ELSE 'retrying'
                         END,
+                        requeue_requested = FALSE,
+                        attempt = CASE
+                            WHEN requeue_requested THEN 0
+                            ELSE attempt
+                        END,
                         run_at = CASE
+                            WHEN requeue_requested THEN now()
                             WHEN attempt >= max_attempts THEN run_at
                             ELSE now() + make_interval(secs => LEAST(%s, %s * POWER(2, GREATEST(attempt - 1, 0))))
                         END,
@@ -243,11 +250,16 @@ class PostgresBackgroundJobDeduperBackend(_PostgresCoordinationBackend):
                         claimed_until = NULL,
                         claim_token = NULL,
                         last_error = CASE
+                            WHEN requeue_requested THEN NULL
                             WHEN attempt >= max_attempts THEN COALESCE(last_error, 'claim expired after max attempts')
                             ELSE 'claim expired before completion'
                         END,
-                        last_failed_at = now(),
+                        last_failed_at = CASE
+                            WHEN requeue_requested THEN NULL
+                            ELSE now()
+                        END,
                         dead_lettered_at = CASE
+                            WHEN requeue_requested THEN NULL
                             WHEN attempt >= max_attempts THEN COALESCE(dead_lettered_at, now())
                             ELSE NULL
                         END,

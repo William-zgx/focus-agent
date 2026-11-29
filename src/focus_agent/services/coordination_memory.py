@@ -165,11 +165,24 @@ class InMemoryBackgroundJobDeduperBackend:
                 if job.spec.kind not in kinds:
                     continue
                 if job.status == "running" and job.claimed_until <= now:
-                    if job.attempt >= job.spec.max_attempts:
+                    if job.requeue_requested:
+                        job.status = "pending"
+                        job.requeue_requested = False
+                        job.attempt = 0
+                        job.claim = None
+                        job.claimed_until = 0.0
+                        job.last_error = None
+                        job.last_failed_at = 0.0
+                        job.dead_lettered_at = 0.0
+                        job.spec = replace(job.spec, run_at=datetime.now(UTC))
+                        job.updated_at = now
+                        run_now = datetime.now(UTC)
+                    elif job.attempt >= job.spec.max_attempts:
                         self._dead_letter_memory_job(job, "claim expired after max attempts", now)
                         continue
-                    self._retry_memory_job(job, "claim expired before completion", now)
-                    run_now = datetime.now(UTC)
+                    else:
+                        self._retry_memory_job(job, "claim expired before completion", now)
+                        run_now = datetime.now(UTC)
                 due_pending = (
                     job.status in {"pending", "retrying"}
                     and job.spec.run_at <= run_now
