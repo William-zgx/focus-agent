@@ -165,11 +165,15 @@ class InMemoryBackgroundJobDeduperBackend:
                 if job.spec.kind not in kinds:
                     continue
                 if job.status == "running" and job.claimed_until <= now:
-                    if job.attempt >= job.spec.max_attempts:
+                    if job.requeue_requested:
+                        self._requeue_memory_job(job, now)
+                        run_now = datetime.now(UTC)
+                    elif job.attempt >= job.spec.max_attempts:
                         self._dead_letter_memory_job(job, "claim expired after max attempts", now)
                         continue
-                    self._retry_memory_job(job, "claim expired before completion", now)
-                    run_now = datetime.now(UTC)
+                    else:
+                        self._retry_memory_job(job, "claim expired before completion", now)
+                        run_now = datetime.now(UTC)
                 due_pending = (
                     job.status in {"pending", "retrying"}
                     and job.spec.run_at <= run_now
@@ -220,28 +224,22 @@ class InMemoryBackgroundJobDeduperBackend:
                 and job.claimed_until > now
             ):
                 if job.requeue_requested:
-                    job.status = "pending"
-                    job.requeue_requested = False
-                    job.attempt = 0
-                    job.claim = None
-                    job.claimed_until = 0.0
-                    job.last_error = None
-                    job.last_failed_at = 0.0
-                    job.dead_lettered_at = 0.0
-                    job.spec = replace(job.spec, run_at=datetime.now(UTC))
+                    self._requeue_memory_job(job, now)
                 else:
                     job.status = "succeeded"
                     job.claim = None
                     job.claimed_until = 0.0
                     job.last_error = None
-                job.updated_at = now
+                    job.updated_at = now
 
     def mark_job_claim_failed(self, key: str, claim: BackgroundJobClaim, error: str) -> None:
         now = time.monotonic()
         with self._lock:
             job = self._jobs.get(key)
             if job is not None and job.claim == claim and job.status == "running":
-                if job.attempt >= job.spec.max_attempts:
+                if job.requeue_requested:
+                    self._requeue_memory_job(job, now)
+                elif job.attempt >= job.spec.max_attempts:
                     self._dead_letter_memory_job(job, str(error)[:4000], now)
                 else:
                     self._retry_memory_job(job, str(error)[:4000], now)
@@ -371,6 +369,18 @@ class InMemoryBackgroundJobDeduperBackend:
             self.retry_max_delay_seconds,
             self.retry_base_delay_seconds * (2 ** max(int(attempt) - 1, 0)),
         )
+
+    def _requeue_memory_job(self, job: _MemoryBackgroundJob, now: float) -> None:
+        job.status = "pending"
+        job.requeue_requested = False
+        job.attempt = 0
+        job.claim = None
+        job.claimed_until = 0.0
+        job.last_error = None
+        job.last_failed_at = 0.0
+        job.dead_lettered_at = 0.0
+        job.spec = replace(job.spec, run_at=datetime.now(UTC))
+        job.updated_at = now
 
     def _retry_memory_job(self, job: _MemoryBackgroundJob, error: str, now: float) -> None:
         delay_seconds = self._retry_delay_seconds(job.attempt)
