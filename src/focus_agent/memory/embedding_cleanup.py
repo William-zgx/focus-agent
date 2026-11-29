@@ -74,6 +74,12 @@ def delete_embedding_artifacts(
     if retrieval_index is not None:
         try:
             kwargs = {}
+            if (
+                expected_fingerprint is not None
+                and purge_stale
+                and not _supports_kwarg(retrieval_index.delete, "expected_fingerprint")
+            ):
+                raise RuntimeError("retrieval index does not support guarded protected cleanup")
             if expected_fingerprint is not None and _supports_kwarg(
                 retrieval_index.delete, "expected_fingerprint"
             ):
@@ -186,6 +192,7 @@ def update_memory_embedding_status(
                 record.memory_id,
                 retrieval_index=retrieval_index,
                 expected_fingerprint=record.fingerprint or memory_fingerprint(record),
+                purge_stale=True,
                 ignore_errors=ignore_cleanup_errors,
             )
             return False

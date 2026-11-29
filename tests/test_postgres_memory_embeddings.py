@@ -254,6 +254,16 @@ class _GuardedDeleteRepository(PostgresMemoryEmbeddingMixin):
         ),
         (
             {
+                "fingerprint": "fp-newer",
+                "status": "active",
+                "deleted_at": None,
+                "tombstoned": False,
+                "data_json": {"tags": ["redacted"]},
+            },
+            True,
+        ),
+        (
+            {
                 "fingerprint": "fp-cleanup",
                 "status": "active",
                 "deleted_at": None,

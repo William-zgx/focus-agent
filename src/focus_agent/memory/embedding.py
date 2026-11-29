@@ -177,6 +177,21 @@ class MemoryEmbeddingService:
                 "content_hash": content_hash,
                 "reason": "memory_protected",
             }
+        if has_repo_method(self.repository, "get_record"):
+            current = self.repository.get_record(record.memory_id)
+            if (
+                current is not None
+                and current.status == MemoryStatus.ACTIVE
+                and not is_memory_forgotten(current)
+                and not is_memory_redacted(current)
+                and (current.fingerprint or memory_fingerprint(current)) != expected_fingerprint
+            ):
+                return {
+                    "memory_id": record.memory_id,
+                    "status": "stale",
+                    "content_hash": content_hash,
+                    "reason": "memory_revision_changed",
+                }
         retrieval_written = self._upsert_retrieval_index_best_effort(
             record, text, vector, content_hash
         )
@@ -223,10 +238,11 @@ class MemoryEmbeddingService:
                 }
             current_fingerprint = current.fingerprint or memory_fingerprint(current)
             if current_fingerprint != expected_fingerprint:
-                self._delete_retrieval_index_doc_best_effort(
-                    record.memory_id,
-                    expected_fingerprint=expected_fingerprint,
-                )
+                if self._restore_retrieval_index_best_effort(current):
+                    self._delete_retrieval_index_doc_best_effort(
+                        record.memory_id,
+                        expected_fingerprint=expected_fingerprint,
+                    )
                 return {
                     "memory_id": record.memory_id,
                     "status": "stale",
@@ -318,6 +334,25 @@ class MemoryEmbeddingService:
             )
             return True
         except Exception:  # noqa: BLE001
+            return False
+
+    def _restore_retrieval_index_best_effort(self, record: MemoryRecord) -> bool:
+        try:
+            text = memory_embedding_text(record)
+            if not text:
+                return False
+            return self._upsert_retrieval_index_best_effort(
+                record,
+                text,
+                self.embed_text(text),
+                memory_embedding_content_hash(text),
+            )
+        except Exception:  # noqa: BLE001
+            logger.warning(
+                "failed to restore current retrieval index document for memory_id=%s",
+                record.memory_id,
+                exc_info=True,
+            )
             return False
 
     def _delete_retrieval_index_doc_best_effort(

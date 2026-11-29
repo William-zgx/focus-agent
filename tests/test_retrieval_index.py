@@ -2,10 +2,16 @@ import json
 from threading import RLock
 from types import SimpleNamespace
 
+import pytest
+
 from focus_agent.retrieval import InMemoryRetrievalIndex, RetrievalDocument
 from focus_agent.retrieval.artifacts import index_artifact_content
 from focus_agent.retrieval.trajectory import index_trajectory_record, search_trajectory
-from focus_agent.retrieval.zvec_index import ZvecRetrievalIndex, _document_delete_filter
+from focus_agent.retrieval.zvec_index import (
+    ZvecRetrievalIndex,
+    _document_delete_filter,
+    _raise_if_bad_status,
+)
 
 
 class _FakeEmbeddingProvider:
@@ -259,3 +265,41 @@ def test_zvec_compare_delete_does_not_remove_replacement_after_fetch():
     assert collection.document is not None
     assert json.loads(collection.document.fields["metadata_json"]) == {"fingerprint": "fp-clean"}
     assert len(collection.delete_filters) == 1
+
+
+def test_real_zvec_guarded_delete_uses_non_fts_filter(tmp_path):
+    zvec = pytest.importorskip("zvec")
+    index = ZvecRetrievalIndex(data_dir=tmp_path / "zvec", dimensions=3)
+    collection = index._collection("focus_memory")
+    doc_id = "memory-m1"
+    metadata = json.dumps(
+        {
+            "fingerprint": "fp-old",
+            "content_hash": "hash-old",
+        },
+        ensure_ascii=False,
+    )
+    _raise_if_bad_status(
+        collection.upsert(
+            zvec.Doc(
+                id=doc_id,
+                fields={
+                    "source_id": "m1",
+                    "source_type": "memory",
+                    "text": 'secret "x" \\ 发布',
+                    "metadata_json": metadata,
+                },
+                vectors={"dense_embedding": [0.1, 0.2, 0.3]},
+            )
+        )
+    )
+
+    index.delete(
+        collection="focus_memory",
+        doc_id=doc_id,
+        expected_fingerprint="fp-redacted",
+        purge_stale=True,
+        live_fingerprint=lambda: None,
+    )
+
+    assert not collection.fetch(ids=doc_id)

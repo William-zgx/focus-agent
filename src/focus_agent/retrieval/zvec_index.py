@@ -248,7 +248,6 @@ def _document_delete_filter(fields: Mapping[str, object]) -> str:
         metadata = json.dumps(metadata or {}, ensure_ascii=False)
     values = {
         "source_id": fields.get("source_id") or "",
-        "text": fields.get("text") or "",
         "metadata_json": metadata,
     }
     return " AND ".join(

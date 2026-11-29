@@ -483,7 +483,7 @@ class PostgresMemoryEmbeddingMixin:
 
             cur.execute(
                 """
-                    SELECT fingerprint, status, deleted_at,
+                    SELECT fingerprint, status, deleted_at, data_json,
                         EXISTS (
                             SELECT 1
                             FROM focus_memory_tombstones
@@ -496,11 +496,16 @@ class PostgresMemoryEmbeddingMixin:
                 {"memory_id": memory_id},
             )
             parent = cur.fetchone()
+            parent_data = decode_json(parent.get("data_json") or {}) if parent else {}
+            parent_redacted = any(
+                str(tag).casefold() == "redacted" for tag in parent_data.get("tags") or []
+            )
             if (
                 parent is not None
                 and parent["status"] != "forgotten"
                 and parent["deleted_at"] is None
                 and not parent["tombstoned"]
+                and not parent_redacted
                 and parent["fingerprint"]
                 and parent["fingerprint"] != expected_fingerprint
             ):

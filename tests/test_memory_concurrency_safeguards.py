@@ -780,3 +780,79 @@ def test_redacted_cleanup_purges_pre_redaction_fingerprint():
     service._write_embedding_best_effort(redacted)
 
     assert index.search(collection="focus_memory", query="SECRET123", limit=5, filters={}) == []
+
+
+def test_stale_write_restores_existing_newer_index_revision_before_cleanup():
+    class WritableRepo(_EmbeddingStatusRepository):
+        def upsert_memory_embedding(self, memory_id, **_kwargs):
+            return memory_id
+
+    class MutatingIndex(InMemoryRetrievalIndex):
+        def __init__(self):
+            super().__init__()
+            self.on_upsert = None
+
+        def upsert(self, document):
+            super().upsert(document)
+            if self.on_upsert is not None:
+                callback = self.on_upsert
+                self.on_upsert = None
+                callback()
+
+    repository = WritableRepo()
+    record_v1 = MemoryRecord(
+        memory_id="memory-stale-overwrite-ordering",
+        kind=MemoryKind.PROJECT_FACT,
+        scope=MemoryScope.PROJECT,
+        visibility=MemoryVisibility.SHARED,
+        namespace=project_memory_namespace("project-1"),
+        content="release decision V1",
+        summary="release decision V1",
+        semantic_key="release-decision",
+        fingerprint="fp-v1",
+    )
+    record_v2 = record_v1.model_copy(
+        update={
+            "content": "release decision V2",
+            "summary": "release decision V2",
+            "fingerprint": "fp-v2",
+        }
+    )
+    index = MutatingIndex()
+    service = MemoryEmbeddingService(
+        repository=repository,
+        provider=DeterministicTestEmbeddingProvider(dimensions=3),
+        retrieval_index=index,
+    )
+    repository.upsert_record(record_v2)
+    assert service.ensure_embedding(record_v2)["status"] == "written"
+    repository.upsert_record(record_v1)
+    index.on_upsert = lambda: repository.upsert_record(record_v2)
+
+    assert service.ensure_embedding(record_v1)["status"] == "stale"
+
+    hits = index.search(collection="focus_memory", query="V2", limit=5, filters={})
+    assert [hit.fields["fingerprint"] for hit in hits] == ["fp-v2"]
+
+
+def test_protected_cleanup_fails_closed_for_unguarded_third_party_index():
+    class LegacyIndex:
+        def __init__(self):
+            self.deleted = False
+
+        def delete(self, *, collection, doc_id):
+            self.deleted = True
+
+    repository = _EmbeddingStatusRepository()
+    index = LegacyIndex()
+
+    with pytest.raises(MemoryEmbeddingCleanupError):
+        delete_embedding_artifacts(
+            repository,
+            "memory-legacy-index",
+            retrieval_index=index,
+            expected_fingerprint="fp-redacted",
+            purge_stale=True,
+        )
+
+    assert not index.deleted
