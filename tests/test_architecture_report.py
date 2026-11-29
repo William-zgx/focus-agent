@@ -386,6 +386,18 @@ def test_architecture_report_allows_same_package_relative_api_imports(tmp_path: 
     assert report["import_boundary_issues"] == []
 
 
+def test_architecture_report_handles_absolute_python_scan_outside_root(tmp_path: Path) -> None:
+    root = tmp_path / "repo"
+    root.mkdir()
+    outside = tmp_path / "outside.py"
+    _write(outside, "from . import api\n")
+
+    report = architecture_report.build_architecture_report(root=root, scan_paths=[outside])
+
+    assert report["summary"]["scanned_file_count"] == 1
+    assert report["import_boundary_issues"] == []
+
+
 def test_architecture_report_resolves_static_relative_imports_from_importing_package(
     tmp_path: Path,
 ) -> None:

@@ -309,7 +309,11 @@ def _importlib_targets(
 
 
 def _python_package(path: Path, *, root: Path) -> str:
-    parts = list(path.relative_to(root).parent.parts)
+    try:
+        relative = path.relative_to(root)
+    except ValueError:
+        return ""
+    parts = list(relative.parent.parts)
     if parts[:1] == ["src"]:
         parts.pop(0)
     return ".".join(parts)
