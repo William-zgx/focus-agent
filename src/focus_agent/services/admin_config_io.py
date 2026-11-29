@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import re
+import stat
 import tempfile
 from pathlib import Path
 from typing import Any
@@ -52,6 +53,7 @@ def _format_env_value(value: object) -> str:
 
 def _write_text_atomic(path: Path, content: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
+    existing_mode = stat.S_IMODE(path.stat().st_mode) if path.exists() else None
     tmp_path: str | None = None
     try:
         with tempfile.NamedTemporaryFile(
@@ -65,6 +67,8 @@ def _write_text_atomic(path: Path, content: str) -> None:
             tmp_path = handle.name
             handle.write(content)
             handle.flush()
+        if existing_mode is not None:
+            os.chmod(tmp_path, existing_mode)
         os.replace(tmp_path, path)
         tmp_path = None
     finally:

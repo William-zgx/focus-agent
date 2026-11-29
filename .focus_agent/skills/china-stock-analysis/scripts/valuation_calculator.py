@@ -56,19 +56,25 @@ class ValuationCalculator:
         try:
             # 计算历史自由现金流
             fcf_history = []
+            skipped_periods = 0
             for cf in cash_flow[:4]:  # 最近4个季度
                 ocf = self._safe_float(cf.get("经营活动产生的现金流量净额"))
                 raw_capex = self._safe_float(
                     cf.get("购建固定资产、无形资产和其他长期资产支付的现金")
                 )
-                capex = abs(raw_capex) if raw_capex is not None else 0.0
-                if ocf is not None:
-                    fcf = ocf - capex
-                    fcf_history.append(fcf)
+                if ocf is None or raw_capex is None:
+                    skipped_periods += 1
+                    continue
+                fcf = ocf - abs(raw_capex)
+                fcf_history.append(fcf)
 
             if not fcf_history:
-                result["error"] = "无法计算自由现金流"
+                result["error"] = "现金流数据不足：无同时具有有效经营现金流和资本开支的期间"
                 return result
+            if skipped_periods:
+                result["warnings"] = [
+                    f"已跳过 {skipped_periods} 个现金流期间：经营现金流或资本开支缺失或无法解析"
+                ]
 
             # 年化FCF (简单年化)
             annual_fcf = sum(fcf_history)
