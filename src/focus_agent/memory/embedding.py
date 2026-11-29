@@ -59,6 +59,7 @@ from .embedding_repository_adapter import (
     MemoryEmbeddingPayload,
     _existing_memory_embedding_content_hash,
     _metadata_content_hash,
+    _supports_kwarg,
     _upsert_memory_embedding,
 )
 from .models import MemoryRecord, MemoryStatus
@@ -186,6 +187,7 @@ class MemoryEmbeddingService:
                     self.repository,
                     record.memory_id,
                     retrieval_index=self.retrieval_index,
+                    expected_fingerprint=expected_fingerprint,
                 )
                 return {
                     "memory_id": record.memory_id,
@@ -198,6 +200,7 @@ class MemoryEmbeddingService:
                     self.repository,
                     record.memory_id,
                     retrieval_index=self.retrieval_index,
+                    expected_fingerprint=expected_fingerprint,
                 )
                 return {
                     "memory_id": record.memory_id,
@@ -206,7 +209,10 @@ class MemoryEmbeddingService:
                     "reason": "sensitive_content_redacted",
                 }
             if current.status != MemoryStatus.ACTIVE:
-                self._delete_retrieval_index_doc_best_effort(record.memory_id)
+                self._delete_retrieval_index_doc_best_effort(
+                    record.memory_id,
+                    expected_fingerprint=expected_fingerprint,
+                )
                 return {
                     "memory_id": record.memory_id,
                     "status": "skipped",
@@ -215,7 +221,10 @@ class MemoryEmbeddingService:
                 }
             current_fingerprint = current.fingerprint or memory_fingerprint(current)
             if current_fingerprint != expected_fingerprint:
-                self._delete_retrieval_index_doc_best_effort(record.memory_id)
+                self._delete_retrieval_index_doc_best_effort(
+                    record.memory_id,
+                    expected_fingerprint=expected_fingerprint,
+                )
                 return {
                     "memory_id": record.memory_id,
                     "status": "stale",
@@ -309,11 +318,25 @@ class MemoryEmbeddingService:
         except Exception:  # noqa: BLE001
             return False
 
-    def _delete_retrieval_index_doc_best_effort(self, memory_id: str) -> None:
+    def _delete_retrieval_index_doc_best_effort(
+        self,
+        memory_id: str,
+        *,
+        expected_fingerprint: str | None = None,
+    ) -> None:
         if self.retrieval_index is None:
             return
         try:
-            self.retrieval_index.delete(collection="focus_memory", doc_id=f"memory:{memory_id}")
+            kwargs: dict[str, object] = {}
+            if expected_fingerprint is not None and _supports_kwarg(
+                self.retrieval_index.delete, "expected_fingerprint"
+            ):
+                kwargs["expected_fingerprint"] = expected_fingerprint
+            self.retrieval_index.delete(
+                collection="focus_memory",
+                doc_id=f"memory:{memory_id}",
+                **kwargs,
+            )
         except Exception:  # noqa: BLE001
             logger.warning(
                 "failed to delete stale retrieval index document for memory_id=%s",

@@ -588,3 +588,149 @@ def test_ensure_embedding_deletes_retrieval_doc_when_record_forgotten_or_drifted
     res_drifted = svc_drifted.ensure_embedding(rec_drifted)
     assert res_drifted["status"] == "stale"
     assert index_drifted.search(collection="focus_memory", query="V1", limit=5, filters={}) == []
+
+
+def test_stale_retrieval_cleanup_preserves_newer_revision_completed_during_cleanup():
+    class WritableRepo(_EmbeddingStatusRepository):
+        def upsert_memory_embedding(self, memory_id, **_kwargs):
+            return memory_id
+
+    class RacingIndex(InMemoryRetrievalIndex):
+        def __init__(self) -> None:
+            super().__init__()
+            self.on_upsert = None
+            self.on_delete = None
+
+        def upsert(self, document):
+            super().upsert(document)
+            if self.on_upsert is not None:
+                callback = self.on_upsert
+                self.on_upsert = None
+                callback()
+
+        def delete(self, *, collection, doc_id, expected_fingerprint=None):
+            if self.on_delete is not None:
+                callback = self.on_delete
+                self.on_delete = None
+                callback()
+            kwargs = (
+                {"expected_fingerprint": expected_fingerprint}
+                if expected_fingerprint is not None
+                else {}
+            )
+            super().delete(collection=collection, doc_id=doc_id, **kwargs)
+
+    repository = WritableRepo()
+    record_v1 = MemoryRecord(
+        memory_id="memory-stale-retrieval-race",
+        kind=MemoryKind.PROJECT_FACT,
+        scope=MemoryScope.PROJECT,
+        visibility=MemoryVisibility.SHARED,
+        namespace=project_memory_namespace("project-1"),
+        content="release decision V1",
+        summary="release decision V1",
+        semantic_key="release-decision",
+        fingerprint="fp-v1",
+    )
+    record_v2 = record_v1.model_copy(
+        update={
+            "content": "release decision V2",
+            "summary": "release decision V2",
+            "fingerprint": "fp-v2",
+        }
+    )
+    repository.upsert_record(record_v1)
+    index = RacingIndex()
+    service = MemoryEmbeddingService(
+        repository=repository,
+        provider=DeterministicTestEmbeddingProvider(dimensions=3),
+        retrieval_index=index,
+    )
+    index.on_upsert = lambda: repository.upsert_record(record_v2)
+    newer_results = []
+    index.on_delete = lambda: newer_results.append(service.ensure_embedding(record_v2))
+
+    stale_result = service.ensure_embedding(record_v1)
+
+    assert stale_result["status"] == "stale"
+    assert [result["status"] for result in newer_results] == ["written"]
+    hits = index.search(collection="focus_memory", query="V2", limit=5, filters={})
+    assert [hit.fields["fingerprint"] for hit in hits] == ["fp-v2"]
+
+
+def test_redacted_cleanup_preserves_clean_replacement_completed_during_cleanup(monkeypatch):
+    monkeypatch.setenv("FOCUS_AGENT_MEMORY_EMBED_ASYNC", "false")
+
+    class RacingRedactionRepository(_EmbeddingStatusRepository):
+        def __init__(self) -> None:
+            super().__init__()
+            self.embeddings = {}
+            self.on_delete = None
+
+        def upsert_memory_embedding(self, memory_id, **kwargs):
+            self.embeddings[memory_id] = kwargs["content_hash"]
+            return memory_id
+
+        def delete_embedding(self, memory_id, expected_fingerprint=None):
+            if self.on_delete is not None:
+                callback = self.on_delete
+                self.on_delete = None
+                callback()
+            current = self.get_record(memory_id)
+            if (
+                expected_fingerprint is not None
+                and current is not None
+                and current.fingerprint != expected_fingerprint
+            ):
+                return False
+            self.embeddings.pop(memory_id, None)
+            self.deleted_embedding_ids.append(memory_id)
+            return True
+
+    repository = RacingRedactionRepository()
+    redacted = MemoryRecord(
+        memory_id="memory-redacted-cleanup-race",
+        kind=MemoryKind.PROJECT_FACT,
+        scope=MemoryScope.PROJECT,
+        visibility=MemoryVisibility.SHARED,
+        namespace=project_memory_namespace("project-1"),
+        content="release decision [redacted]",
+        summary="release decision [redacted]",
+        semantic_key="release-decision",
+        fingerprint="fp-redacted",
+        tags=["redacted"],
+    )
+    clean = redacted.model_copy(
+        update={
+            "content": "release decision clean replacement",
+            "summary": "release decision clean replacement",
+            "fingerprint": "fp-clean",
+            "tags": [],
+            "embedding_status": "pending",
+        }
+    )
+    repository.upsert_record(redacted)
+    index = InMemoryRetrievalIndex()
+    embedding = MemoryEmbeddingService(
+        repository=repository,
+        provider=DeterministicTestEmbeddingProvider(dimensions=3),
+        retrieval_index=index,
+    )
+    service = MemoryService(
+        repository=repository,
+        embedding_service=embedding,
+        retrieval_index=index,
+    )
+
+    def complete_clean_replacement() -> None:
+        repository.upsert_record(clean)
+        service._write_embedding_best_effort(clean)
+
+    repository.on_delete = complete_clean_replacement
+    service._write_embedding_best_effort(redacted)
+
+    assert repository.records[redacted.memory_id].embedding_status == "ready"
+    assert redacted.memory_id in repository.embeddings
+    assert repository.deleted_embedding_ids == []
+    hits = index.search(collection="focus_memory", query="clean replacement", limit=5, filters={})
+    assert [hit.fields["fingerprint"] for hit in hits] == ["fp-clean"]

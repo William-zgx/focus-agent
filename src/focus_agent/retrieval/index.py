@@ -4,6 +4,7 @@ import math
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from threading import RLock
 from typing import Protocol
 
 
@@ -47,12 +48,30 @@ class RetrievalIndex(Protocol):
 class InMemoryRetrievalIndex:
     def __init__(self) -> None:
         self._docs: dict[tuple[str, str], RetrievalDocument] = {}
+        self._lock = RLock()
 
     def upsert(self, document: RetrievalDocument) -> None:
-        self._docs[(document.collection, document.doc_id)] = document
+        with self._lock:
+            self._docs[(document.collection, document.doc_id)] = document
 
-    def delete(self, *, collection: str, doc_id: str) -> None:
-        self._docs.pop((collection, doc_id), None)
+    def delete(
+        self,
+        *,
+        collection: str,
+        doc_id: str,
+        expected_fingerprint: str | None = None,
+    ) -> None:
+        with self._lock:
+            key = (collection, doc_id)
+            current = self._docs.get(key)
+            current_fingerprint = current.fields.get("fingerprint") if current is not None else None
+            if (
+                expected_fingerprint is not None
+                and current_fingerprint is not None
+                and current_fingerprint != expected_fingerprint
+            ):
+                return
+            self._docs.pop(key, None)
 
     def search(
         self,

@@ -330,7 +330,10 @@ class MemoryService:
 
     def _write_embedding_best_effort(self, record: MemoryRecord) -> None:
         if is_memory_redacted(record):
-            self._delete_embedding_artifacts(record.memory_id)
+            self._delete_embedding_artifacts(
+                record.memory_id,
+                expected_fingerprint=record.fingerprint or memory_fingerprint(record),
+            )
             self._mark_embedding_failed(record)
             return
         if _memory_embedding_async_enabled() and self._enqueue_embedding_best_effort(record):
@@ -418,12 +421,18 @@ class MemoryService:
             ignore_cleanup_errors=True,
         )
 
-    def _delete_embedding_artifacts(self, memory_id: str) -> None:
+    def _delete_embedding_artifacts(
+        self,
+        memory_id: str,
+        *,
+        expected_fingerprint: str | None = None,
+    ) -> None:
         try:
             delete_embedding_artifacts(
                 self.repository,
                 memory_id,
                 retrieval_index=self.retrieval_index,
+                expected_fingerprint=expected_fingerprint,
             )
         except Exception:  # noqa: BLE001
             logger.warning("failed to clean memory embedding artifacts", exc_info=True)

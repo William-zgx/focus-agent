@@ -6,6 +6,7 @@ from uuid import uuid4
 
 from ..core.repo_call import has_repo_method
 from ..repositories.memory_repository import MemoryRecordStaleError
+from .dedupe import memory_fingerprint
 from .embedding_cleanup import (
     MemoryEmbeddingCleanupError,
     delete_embedding_artifacts,
@@ -38,10 +39,10 @@ class MemoryEmbeddingWorker:
         if tuple(record.namespace) != tuple(namespace):
             raise ValueError(f"memory namespace mismatch: {memory_id}")
         if is_memory_forgotten(record):
-            self._delete_stale_embedding(record.memory_id)
+            self._delete_stale_embedding(record)
             return
         if is_memory_redacted(record):
-            self._delete_stale_embedding(record.memory_id)
+            self._delete_stale_embedding(record)
             self._set_embedding_status(record, "failed", reason="sensitive_content_redacted")
             self._append_audit_event(
                 record,
@@ -134,10 +135,11 @@ class MemoryEmbeddingWorker:
                 },
             )
 
-    def _delete_stale_embedding(self, memory_id: str) -> None:
+    def _delete_stale_embedding(self, record: MemoryRecord) -> None:
         delete_embedding_artifacts(
             self.repository,
-            memory_id,
+            record.memory_id,
+            expected_fingerprint=record.fingerprint or memory_fingerprint(record),
             retrieval_index=getattr(self.embedding_service, "retrieval_index", None),
         )
 
