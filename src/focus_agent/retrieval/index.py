@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import math
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from threading import RLock
 from typing import Protocol
@@ -60,17 +60,28 @@ class InMemoryRetrievalIndex:
         collection: str,
         doc_id: str,
         expected_fingerprint: str | None = None,
+        purge_stale: bool = False,
+        live_fingerprint: Callable[[], str | None] | None = None,
     ) -> None:
         with self._lock:
             key = (collection, doc_id)
             current = self._docs.get(key)
             current_fingerprint = current.fields.get("fingerprint") if current is not None else None
+            current_live_fingerprint = live_fingerprint() if live_fingerprint else None
             if (
                 expected_fingerprint is not None
-                and current_fingerprint is not None
-                and current_fingerprint != expected_fingerprint
+                and current_fingerprint is None
+                and current_live_fingerprint not in (None, expected_fingerprint)
             ):
                 return
+            if expected_fingerprint is not None and current_fingerprint is not None:
+                if (
+                    current_fingerprint != expected_fingerprint
+                    and current_fingerprint == current_live_fingerprint
+                ):
+                    return
+                if current_fingerprint != expected_fingerprint and not purge_stale:
+                    return
             self._docs.pop(key, None)
 
     def search(

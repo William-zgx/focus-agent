@@ -1,8 +1,11 @@
+import json
+from threading import RLock
 from types import SimpleNamespace
 
 from focus_agent.retrieval import InMemoryRetrievalIndex, RetrievalDocument
 from focus_agent.retrieval.artifacts import index_artifact_content
 from focus_agent.retrieval.trajectory import index_trajectory_record, search_trajectory
+from focus_agent.retrieval.zvec_index import ZvecRetrievalIndex, _document_delete_filter
 
 
 class _FakeEmbeddingProvider:
@@ -148,3 +151,111 @@ def test_in_memory_retrieval_index_matches_chinese_queries_by_bigram():
 
     assert [hit.source_id for hit in hits] == ["cjk"]
     assert hits[0].score >= 0.5
+
+
+class _FakeZvecCollection:
+    def __init__(self, fields):
+        self.document = SimpleNamespace(id="memory:1", fields=fields)
+        self.delete_calls = []
+        self.delete_filters = []
+
+    def fetch(self, ids):
+        if self.document is None:
+            return {}
+        return {
+            ids: SimpleNamespace(
+                id=self.document.id,
+                fields=dict(self.document.fields),
+            )
+        }
+
+    def delete(self, ids):
+        self.delete_calls.append(ids)
+        self.document = None
+
+    def delete_by_filter(self, filter):
+        self.delete_filters.append(filter)
+        if self.document is not None and filter == _document_delete_filter(self.document.fields):
+            self.document = None
+
+
+def _zvec_index(collection):
+    index = ZvecRetrievalIndex.__new__(ZvecRetrievalIndex)
+    index._collections = {"focus_memory": collection}
+    index._lock = RLock()
+    return index
+
+
+def _zvec_memory_fields(fingerprint, text="release decision V1"):
+    metadata = {} if fingerprint is None else {"fingerprint": fingerprint}
+    return {
+        "source_id": "1",
+        "text": text,
+        "metadata_json": json.dumps(metadata),
+    }
+
+
+def test_zvec_guarded_delete_preserves_newer_live_revision():
+    collection = _FakeZvecCollection(_zvec_memory_fields("fp-v2", "release decision V2"))
+
+    _zvec_index(collection).delete(
+        collection="focus_memory",
+        doc_id="memory:1",
+        expected_fingerprint="fp-v1",
+        live_fingerprint=lambda: "fp-v2",
+    )
+
+    assert collection.document is not None
+    assert collection.delete_calls == []
+    assert collection.delete_filters == []
+
+
+def test_zvec_protected_delete_purges_old_and_legacy_documents():
+    for fingerprint in ("fp-old", None):
+        collection = _FakeZvecCollection(_zvec_memory_fields(fingerprint))
+
+        _zvec_index(collection).delete(
+            collection="focus_memory",
+            doc_id="memory:1",
+            expected_fingerprint="fp-redacted",
+            purge_stale=True,
+            live_fingerprint=lambda: None,
+        )
+
+        assert collection.document is None
+        assert collection.delete_calls == []
+        assert len(collection.delete_filters) == 1
+
+    live_legacy = _FakeZvecCollection(_zvec_memory_fields(None, "legacy clean replacement"))
+    _zvec_index(live_legacy).delete(
+        collection="focus_memory",
+        doc_id="memory:1",
+        expected_fingerprint="fp-redacted",
+        purge_stale=True,
+        live_fingerprint=lambda: "fp-clean",
+    )
+    assert live_legacy.document is not None
+    assert live_legacy.delete_filters == []
+
+
+def test_zvec_compare_delete_does_not_remove_replacement_after_fetch():
+    collection = _FakeZvecCollection(_zvec_memory_fields("fp-old", "old secret"))
+
+    def complete_clean_replacement():
+        collection.document = SimpleNamespace(
+            id="memory:1",
+            fields=_zvec_memory_fields("fp-clean", "clean replacement"),
+        )
+        return "fp-clean"
+
+    _zvec_index(collection).delete(
+        collection="focus_memory",
+        doc_id="memory:1",
+        expected_fingerprint="fp-redacted",
+        purge_stale=True,
+        live_fingerprint=complete_clean_replacement,
+    )
+
+    assert collection.document is not None
+    assert json.loads(collection.document.fields["metadata_json"]) == {"fingerprint": "fp-clean"}
+    assert len(collection.delete_filters) == 1

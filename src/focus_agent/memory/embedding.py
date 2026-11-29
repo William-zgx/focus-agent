@@ -188,6 +188,7 @@ class MemoryEmbeddingService:
                     record.memory_id,
                     retrieval_index=self.retrieval_index,
                     expected_fingerprint=expected_fingerprint,
+                    purge_stale=True,
                 )
                 return {
                     "memory_id": record.memory_id,
@@ -201,6 +202,7 @@ class MemoryEmbeddingService:
                     record.memory_id,
                     retrieval_index=self.retrieval_index,
                     expected_fingerprint=expected_fingerprint,
+                    purge_stale=True,
                 )
                 return {
                     "memory_id": record.memory_id,

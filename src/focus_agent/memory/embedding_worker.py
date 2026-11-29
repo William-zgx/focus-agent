@@ -140,6 +140,7 @@ class MemoryEmbeddingWorker:
             self.repository,
             record.memory_id,
             expected_fingerprint=record.fingerprint or memory_fingerprint(record),
+            purge_stale=True,
             retrieval_index=getattr(self.embedding_service, "retrieval_index", None),
         )
 

@@ -734,3 +734,49 @@ def test_redacted_cleanup_preserves_clean_replacement_completed_during_cleanup(m
     assert repository.deleted_embedding_ids == []
     hits = index.search(collection="focus_memory", query="clean replacement", limit=5, filters={})
     assert [hit.fields["fingerprint"] for hit in hits] == ["fp-clean"]
+
+
+def test_redacted_cleanup_purges_pre_redaction_fingerprint():
+    class WritableRepo(_EmbeddingStatusRepository):
+        def upsert_memory_embedding(self, memory_id, **_kwargs):
+            return memory_id
+
+    repository = WritableRepo()
+    original = MemoryRecord(
+        memory_id="memory-redaction-fingerprint-change",
+        kind=MemoryKind.PROJECT_FACT,
+        scope=MemoryScope.PROJECT,
+        visibility=MemoryVisibility.SHARED,
+        namespace=project_memory_namespace("project-1"),
+        content="api key SECRET123",
+        summary="api key SECRET123",
+        semantic_key="api-key",
+        fingerprint="fp-before-redaction",
+    )
+    redacted = original.model_copy(
+        update={
+            "content": "api key [redacted]",
+            "summary": "api key [redacted]",
+            "fingerprint": "fp-redacted",
+            "tags": ["redacted"],
+        }
+    )
+    repository.upsert_record(original)
+    index = InMemoryRetrievalIndex()
+    embedding = MemoryEmbeddingService(
+        repository=repository,
+        provider=DeterministicTestEmbeddingProvider(dimensions=3),
+        retrieval_index=index,
+    )
+    assert embedding.ensure_embedding(original)["status"] == "written"
+    assert index.search(collection="focus_memory", query="SECRET123", limit=5, filters={})
+    repository.upsert_record(redacted)
+    service = MemoryService(
+        repository=repository,
+        embedding_service=embedding,
+        retrieval_index=index,
+    )
+
+    service._write_embedding_best_effort(redacted)
+
+    assert index.search(collection="focus_memory", query="SECRET123", limit=5, filters={}) == []

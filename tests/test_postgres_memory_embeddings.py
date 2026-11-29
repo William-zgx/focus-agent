@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import pytest
+
 from focus_agent.memory.embedding_repository_adapter import (
     _existing_memory_embedding_content_hash,
 )
+from focus_agent.repositories.postgres_memory_embeddings import PostgresMemoryEmbeddingMixin
 from focus_agent.repositories.postgres_memory_repository import PostgresMemoryRepository
 from tests.test_postgres_memory_repository import (
     _FakeConnection,
@@ -206,3 +209,104 @@ def test_postgres_get_embedding_metadata_filters_by_provider_and_model(monkeypat
 
     assert found_hash == "hash-a"
     assert list_calls == 0
+
+
+class _GuardedDeleteCursor:
+    def __init__(self, parent):
+        self.parent = parent
+        self.calls = []
+        self.rowcount = 0
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        return False
+
+    def execute(self, sql, params=None):
+        self.calls.append((" ".join(sql.split()), params))
+        if "DELETE FROM focus_memory_embeddings" in sql:
+            self.rowcount = 1
+
+    def fetchone(self):
+        return self.parent
+
+
+class _GuardedDeleteRepository(PostgresMemoryEmbeddingMixin):
+    def __init__(self, parent):
+        self.cursor = _GuardedDeleteCursor(parent)
+
+    def _cursor(self, dict_row=False):
+        return self.cursor
+
+
+@pytest.mark.parametrize(
+    ("parent", "expected_deleted"),
+    [
+        (
+            {
+                "fingerprint": "fp-v2",
+                "status": "active",
+                "deleted_at": None,
+                "tombstoned": False,
+            },
+            False,
+        ),
+        (
+            {
+                "fingerprint": "fp-cleanup",
+                "status": "active",
+                "deleted_at": None,
+                "tombstoned": False,
+            },
+            True,
+        ),
+        (
+            {
+                "fingerprint": None,
+                "status": "active",
+                "deleted_at": None,
+                "tombstoned": False,
+            },
+            True,
+        ),
+        (
+            {
+                "fingerprint": "fp-newer",
+                "status": "forgotten",
+                "deleted_at": None,
+                "tombstoned": False,
+            },
+            True,
+        ),
+        (
+            {
+                "fingerprint": "fp-newer",
+                "status": "active",
+                "deleted_at": None,
+                "tombstoned": True,
+            },
+            True,
+        ),
+    ],
+)
+def test_postgres_guarded_delete_locks_parent_and_preserves_live_revision(parent, expected_deleted):
+    repo = _GuardedDeleteRepository(parent)
+
+    deleted = repo.delete_embedding("mem-1", expected_fingerprint="fp-cleanup")
+
+    assert deleted is expected_deleted
+    select_sql, select_params = repo.cursor.calls[0]
+    assert "FROM focus_memories" in select_sql
+    assert "FOR UPDATE" in select_sql
+    assert select_params == {"memory_id": "mem-1"}
+    delete_calls = [call for call in repo.cursor.calls if call[0].startswith("DELETE FROM")]
+    if expected_deleted:
+        assert delete_calls == [
+            (
+                "DELETE FROM focus_memory_embeddings WHERE memory_id = %(memory_id)s",
+                {"memory_id": "mem-1"},
+            )
+        ]
+    else:
+        assert delete_calls == []

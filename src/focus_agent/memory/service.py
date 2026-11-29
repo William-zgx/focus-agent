@@ -333,6 +333,7 @@ class MemoryService:
             self._delete_embedding_artifacts(
                 record.memory_id,
                 expected_fingerprint=record.fingerprint or memory_fingerprint(record),
+                purge_stale=True,
             )
             self._mark_embedding_failed(record)
             return
@@ -426,6 +427,7 @@ class MemoryService:
         memory_id: str,
         *,
         expected_fingerprint: str | None = None,
+        purge_stale: bool = False,
     ) -> None:
         try:
             delete_embedding_artifacts(
@@ -433,6 +435,7 @@ class MemoryService:
                 memory_id,
                 retrieval_index=self.retrieval_index,
                 expected_fingerprint=expected_fingerprint,
+                purge_stale=purge_stale,
             )
         except Exception:  # noqa: BLE001
             logger.warning("failed to clean memory embedding artifacts", exc_info=True)
