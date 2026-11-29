@@ -2,6 +2,7 @@ import json
 import threading
 import time
 from concurrent.futures import CancelledError as FutureCancelledError
+from concurrent.futures import Future
 
 import pytest
 from langchain.tools import tool
@@ -601,9 +602,15 @@ def test_tool_runtime_times_out_read_only_tool_without_fallback_or_cache():
     assert after_snapshot["timeout_active"] >= 1
 
 
-def test_tool_timeout_active_gauge_drops_when_timed_out_tool_finishes():
+def test_tool_timeout_active_gauge_drops_when_timed_out_tool_finishes(monkeypatch):
     release = threading.Event()
     finished = threading.Event()
+    done_callbacks = []
+
+    def capture_done_callback(future, callback):
+        done_callbacks.append((future, callback))
+
+    monkeypatch.setattr(Future, "add_done_callback", capture_done_callback)
 
     @tool
     def blocked_lookup(name: str) -> str:
@@ -629,15 +636,15 @@ def test_tool_timeout_active_gauge_drops_when_timed_out_tool_finishes():
             )
         )
     assert tool_invocation_runtime_snapshot()["timeout_active"] == before_active + 1
+    assert done_callbacks
 
     release.set()
     assert finished.wait(timeout=5)
-    deadline = time.monotonic() + 5
-    while (
-        tool_invocation_runtime_snapshot()["timeout_active"] != before_active
-        and time.monotonic() < deadline
-    ):
-        time.sleep(0.01)
+    timed_out_future = done_callbacks[0][0]
+    timed_out_future.result(timeout=5)
+    assert tool_invocation_runtime_snapshot()["timeout_active"] == before_active + 1
+    for future, callback in done_callbacks:
+        callback(future)
     assert tool_invocation_runtime_snapshot()["timeout_active"] == before_active
 
 
