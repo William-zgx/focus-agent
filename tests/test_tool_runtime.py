@@ -543,14 +543,22 @@ def test_tool_runtime_reports_parameter_validation_errors_without_invoking_tool(
     assert any(event["stage"] == "validation_error" for event in events)
 
 
-def test_tool_runtime_times_out_read_only_tool_without_fallback_or_cache():
+def test_tool_runtime_times_out_read_only_tool_without_fallback_or_cache(monkeypatch):
     fallback_count = 0
+    release = threading.Event()
+    done_callbacks = []
+
+    def capture_done_callback(future, callback):
+        done_callbacks.append((future, callback))
+
+    monkeypatch.setattr(Future, "add_done_callback", capture_done_callback)
     before_snapshot = tool_invocation_runtime_snapshot()
+    before_active = before_snapshot["timeout_active"]
 
     @tool
     def slow_lookup(name: str) -> str:
-        """Slow read-only lookup."""
-        time.sleep(0.2)
+        """Read-only lookup blocked until the test releases it."""
+        release.wait(timeout=5)
         return f"value:{name}"
 
     def _fallback_handler(_error: Exception, args: dict[str, object]) -> str:
@@ -599,7 +607,16 @@ def test_tool_runtime_times_out_read_only_tool_without_fallback_or_cache():
     assert result.message.artifact["runtime"]["fallback_used"] is False
     after_snapshot = tool_invocation_runtime_snapshot()
     assert after_snapshot["timeout_total"] >= before_snapshot["timeout_total"] + 1
-    assert after_snapshot["timeout_active"] >= 1
+    assert after_snapshot["timeout_active"] == before_active + 1
+    assert done_callbacks
+
+    release.set()
+    timed_out_future = done_callbacks[0][0]
+    timed_out_future.result(timeout=5)
+    assert tool_invocation_runtime_snapshot()["timeout_active"] == before_active + 1
+    for future, callback in done_callbacks:
+        callback(future)
+    assert tool_invocation_runtime_snapshot()["timeout_active"] == before_active
 
 
 def test_tool_timeout_active_gauge_drops_when_timed_out_tool_finishes(monkeypatch):
