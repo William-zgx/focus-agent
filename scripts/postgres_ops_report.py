@@ -11,6 +11,10 @@ from typing import Any
 _POSTGRES_SCHEMA_PATH = (
     Path(__file__).resolve().parents[1] / "src/focus_agent/repositories/postgres_schema.py"
 )
+_POSTGRES_SCHEMA_MIGRATIONS_PATH = (
+    Path(__file__).resolve().parents[1]
+    / "src/focus_agent/repositories/postgres_schema_migrations.py"
+)
 
 
 _FALLBACK_SCHEMA_VERSION = 11
@@ -19,11 +23,15 @@ _FALLBACK_SCHEMA_VERSION = 11
 _FALLBACK_SCHEMA_MIGRATION_LOCK_ID = 7612044473148256129
 
 
-def _postgres_schema_source() -> str:
+def _read_schema_file(path: Path) -> str:
     try:
-        return _POSTGRES_SCHEMA_PATH.read_text(encoding="utf-8")
+        return path.read_text(encoding="utf-8")
     except OSError:
         return ""
+
+
+def _postgres_schema_source() -> str:
+    return _read_schema_file(_POSTGRES_SCHEMA_PATH)
 
 
 def _expected_schema_version() -> int:
@@ -34,16 +42,23 @@ def _expected_schema_version() -> int:
 
 
 def _expected_migration_versions() -> list[int]:
-    source = _postgres_schema_source()
-    versions = [
-        int(match.group(1))
+    schema_version = _expected_schema_version()
+    sources = (
+        _read_schema_file(_POSTGRES_SCHEMA_MIGRATIONS_PATH),
+        _postgres_schema_source(),
+    )
+    versions: set[int] = set()
+    for source in sources:
         for match in re.finditer(
-            r"^\s*\((\d+),\s*_run_migration_v\d+\)", source, flags=re.MULTILINE
-        )
-    ]
+            r"^\s*\((\d+|SCHEMA_VERSION),\s*_run_migration_v\d+\)",
+            source,
+            flags=re.MULTILINE,
+        ):
+            raw_version = match.group(1)
+            versions.add(schema_version if raw_version == "SCHEMA_VERSION" else int(raw_version))
     if versions:
-        return versions
-    return list(range(1, _expected_schema_version() + 1))
+        return sorted(versions)
+    return list(range(1, schema_version + 1))
 
 
 def _schema_migration_lock_id() -> int:

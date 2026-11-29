@@ -1,8 +1,14 @@
 import type { ThreadStateResponse } from "@focus-agent/web-sdk";
+import { localToolEnabled } from "./agent-runtime";
 import { LOCAL_USER_ID } from "./constants";
 import type { LocalFocusAgentRuntime } from "./local-focus-agent-runtime";
 import { afterCue, containsAny, quotedText } from "./local-text";
 import { ANDROID_LOCAL_SKILLS } from "./skills";
+import {
+	localCommandFromMessage,
+	localPatchFromMessage,
+	localWorkspacePathFromMessage,
+} from "./workspace-runtime";
 
 export function localAppToolPlan(
 	ctx: LocalFocusAgentRuntime,
@@ -12,7 +18,7 @@ export function localAppToolPlan(
 	const normalized = message.toLowerCase();
 	const tools: Array<{ name: string; args: Record<string, unknown> }> = [];
 	const push = (name: string, args: Record<string, unknown>) => {
-		if (ctx.localToolEnabled(name)) tools.push({ name, args });
+		if (localToolEnabled(ctx, name)) tools.push({ name, args });
 	};
 	if (
 		containsAny(normalized, [
@@ -52,7 +58,7 @@ export function localAppToolPlan(
 		])
 	) {
 		push("artifact_read", {
-			artifact_id: ctx.localArtifactIdFromMessage(message),
+			artifact_id: localArtifactIdFromMessage(ctx, message),
 		});
 	}
 	if (
@@ -65,7 +71,7 @@ export function localAppToolPlan(
 		])
 	) {
 		push("artifact_update", {
-			artifact_id: ctx.localArtifactIdFromMessage(message),
+			artifact_id: localArtifactIdFromMessage(ctx, message),
 			body:
 				afterCue(message, ["body:", "content:", "追加：", "内容："]) ?? message,
 			mode: containsAny(normalized, ["append", "追加"]) ? "append" : "replace",
@@ -124,7 +130,7 @@ export function localAppToolPlan(
 		])
 	) {
 		push("memory_forget", {
-			memory_id: ctx.localMemoryIdFromMessage(message),
+			memory_id: localMemoryIdFromMessage(ctx, message),
 			user_id: LOCAL_USER_ID,
 		});
 	}
@@ -217,7 +223,7 @@ export function localAppToolPlan(
 		containsAny(normalized, ["read_file", "read file", "读取文件", "查看文件"])
 	) {
 		push("read_file", {
-			path: ctx.localWorkspacePathFromMessage(message) ?? "README.md",
+			path: localWorkspacePathFromMessage(ctx, message) ?? "README.md",
 		});
 	}
 	if (
@@ -256,7 +262,7 @@ export function localAppToolPlan(
 		])
 	) {
 		push("apply_patch", {
-			patch: ctx.localPatchFromMessage(message),
+			patch: localPatchFromMessage(ctx, message),
 		});
 	}
 	if (
@@ -268,7 +274,7 @@ export function localAppToolPlan(
 		])
 	) {
 		push("run_workspace_command", {
-			command: ctx.localCommandFromMessage(message),
+			command: localCommandFromMessage(ctx, message),
 			cwd: ".",
 		});
 	}

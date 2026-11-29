@@ -121,6 +121,25 @@ class MemoryRepository(Protocol):
 
     def upsert_record(self, record: MemoryRecord) -> str: ...
 
+    def upsert_record_if_not_tombstoned(self, record: MemoryRecord) -> bool: ...
+
+    def update_record_if_current(
+        self,
+        record: MemoryRecord,
+        *,
+        expected_updated_at: datetime,
+    ) -> MemoryMutationResult: ...
+
+    def update_record_embedding_status(
+        self,
+        *,
+        memory_id: str,
+        status: str,
+        model_id: str | None,
+        updated_at: datetime,
+        expected_fingerprint: str | None = None,
+    ) -> bool: ...
+
     def find_existing(
         self,
         *,
@@ -161,7 +180,21 @@ class MemoryRepository(Protocol):
 
     def upsert_memory_embedding(self, payload: object | None = None, **kwargs: object) -> str: ...
 
-    def get_memory_embedding(self, memory_id: str) -> MemoryEmbeddingMetadata | None: ...
+    def get_memory_embedding(
+        self,
+        memory_id: str,
+        *,
+        provider_id: str | None = None,
+        model_id: str | None = None,
+    ) -> MemoryEmbeddingMetadata | None: ...
+
+    def get_embedding_metadata(
+        self,
+        memory_id: str,
+        *,
+        provider_id: str | None = None,
+        model_id: str | None = None,
+    ) -> MemoryEmbeddingMetadata | None: ...
 
     def search_embeddings(
         self,

@@ -148,8 +148,14 @@ def render_scoped_context_memories(
             continue
         if not branch_origin_visible(record, visible_ids):
             continue
-        if record.scope.value == "branch" and not record.promoted_to_main:
-            if record.source_branch_id != branch_id or prompt_mode == PromptMode.SYNTHESIZE:
+        if (
+            prompt_mode == PromptMode.SYNTHESIZE
+            and (record.source_branch_id or record.scope == MemoryScope.BRANCH)
+            and not record.promoted_to_main
+        ):
+            continue
+        if record.scope == MemoryScope.BRANCH and not record.promoted_to_main:
+            if not record.source_branch_id or record.source_branch_id not in visible_ids:
                 continue
         source_key = (
             " ".join((record.summary or record.content).split()),

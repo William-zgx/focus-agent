@@ -1,13 +1,18 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 from typing import Any
 
 from ..core.repo_call import has_repo_method
 from ..repositories.memory_repository import MemoryRecordProtectedError, MemoryRecordStaleError
 from ..retrieval import RetrievalDocument, RetrievalIndex
 from .dedupe import memory_fingerprint
-from .embedding_cleanup import delete_embedding_artifacts
+from .embedding_cleanup import (
+    delete_embedding_artifacts,
+    is_memory_forgotten,
+    is_memory_redacted,
+)
 from .embedding_factory import (
     _create_auto_memory_embedding_provider,
     _create_ollama_embedding_provider,
@@ -57,6 +62,8 @@ from .embedding_repository_adapter import (
     _upsert_memory_embedding,
 )
 from .models import MemoryRecord, MemoryStatus
+
+logger = logging.getLogger(__name__)
 
 
 class MemoryEmbeddingService:
@@ -133,6 +140,7 @@ class MemoryEmbeddingService:
             }
 
         vector = self.embed_text(text)
+        expected_fingerprint = record.fingerprint or memory_fingerprint(record)
         payload = MemoryEmbeddingPayload(
             memory_id=record.memory_id,
             namespace=record.namespace,
@@ -145,7 +153,7 @@ class MemoryEmbeddingService:
                 "text_hash": content_hash,
                 "source": "memory_embedding_service",
             },
-            fingerprint=record.fingerprint or memory_fingerprint(record),
+            fingerprint=expected_fingerprint,
         )
         try:
             embedding_written = _upsert_memory_embedding(self.repository, payload)
@@ -171,6 +179,49 @@ class MemoryEmbeddingService:
         retrieval_written = self._upsert_retrieval_index_best_effort(
             record, text, vector, content_hash
         )
+        if retrieval_written and has_repo_method(self.repository, "get_record"):
+            current = self.repository.get_record(record.memory_id)
+            if current is None or is_memory_forgotten(current):
+                delete_embedding_artifacts(
+                    self.repository,
+                    record.memory_id,
+                    retrieval_index=self.retrieval_index,
+                )
+                return {
+                    "memory_id": record.memory_id,
+                    "status": "rejected",
+                    "content_hash": content_hash,
+                    "reason": "memory_protected",
+                }
+            if is_memory_redacted(current):
+                delete_embedding_artifacts(
+                    self.repository,
+                    record.memory_id,
+                    retrieval_index=self.retrieval_index,
+                )
+                return {
+                    "memory_id": record.memory_id,
+                    "status": "rejected",
+                    "content_hash": content_hash,
+                    "reason": "sensitive_content_redacted",
+                }
+            if current.status != MemoryStatus.ACTIVE:
+                self._delete_retrieval_index_doc_best_effort(record.memory_id)
+                return {
+                    "memory_id": record.memory_id,
+                    "status": "skipped",
+                    "content_hash": content_hash,
+                    "reason": "inactive_memory",
+                }
+            current_fingerprint = current.fingerprint or memory_fingerprint(current)
+            if current_fingerprint != expected_fingerprint:
+                self._delete_retrieval_index_doc_best_effort(record.memory_id)
+                return {
+                    "memory_id": record.memory_id,
+                    "status": "stale",
+                    "content_hash": content_hash,
+                    "reason": "memory_revision_changed",
+                }
         if not embedding_written:
             return {
                 "memory_id": record.memory_id,
@@ -257,6 +308,18 @@ class MemoryEmbeddingService:
             return True
         except Exception:  # noqa: BLE001
             return False
+
+    def _delete_retrieval_index_doc_best_effort(self, memory_id: str) -> None:
+        if self.retrieval_index is None:
+            return
+        try:
+            self.retrieval_index.delete(collection="focus_memory", doc_id=f"memory:{memory_id}")
+        except Exception:  # noqa: BLE001
+            logger.warning(
+                "failed to delete stale retrieval index document for memory_id=%s",
+                memory_id,
+                exc_info=True,
+            )
 
 
 def create_memory_embedding_service(

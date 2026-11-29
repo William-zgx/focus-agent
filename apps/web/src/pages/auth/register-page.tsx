@@ -94,12 +94,10 @@ export function RegisterPage() {
 				<section className="fa-auth-panel">
 					<div className="fa-auth-header">
 						<p>注册</p>
-						<h1>{principal ? "正在返回账号入口" : "正在检查登录状态"}</h1>
+						<h1>正在返回账号入口</h1>
 					</div>
 					<p className="fa-auth-description">
-						{principal
-							? "当前账号已登录，正在返回登录入口页。"
-							: "确认当前会话后，再决定是否展示注册表单。"}
+						当前账号已登录，正在返回登录入口页。
 					</p>
 				</section>
 			</div>

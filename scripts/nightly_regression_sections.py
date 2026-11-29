@@ -3,34 +3,24 @@
 from __future__ import annotations
 
 import json
-import sys
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
 from scripts import memory_context_eval
 
-_DEFAULT_REPO_ROOT = Path(__file__).resolve().parents[1]
+REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
-def _active_repo_root() -> Path:
-    module = sys.modules.get("scripts.nightly_regression") or sys.modules.get("__main__")
-    if module is not None and str(getattr(module, "__file__", "")).endswith(
-        "nightly_regression.py"
-    ):
-        return Path(getattr(module, "REPO_ROOT", _DEFAULT_REPO_ROOT))
-    return _DEFAULT_REPO_ROOT
-
-
-def _resolve(path: str | Path) -> Path:
+def _resolve(path: str | Path, *, root: Path = REPO_ROOT) -> Path:
     target = Path(path).expanduser()
     if not target.is_absolute():
-        target = _active_repo_root() / target
+        target = root / target
     return target
 
 
-def _read_json(path: str | Path) -> dict[str, Any] | None:
-    target = _resolve(path)
+def _read_json(path: str | Path, *, root: Path = REPO_ROOT) -> dict[str, Any] | None:
+    target = _resolve(path, root=root)
     if not target.exists():
         return None
     payload = json.loads(target.read_text(encoding="utf-8"))
@@ -39,9 +29,14 @@ def _read_json(path: str | Path) -> dict[str, Any] | None:
     return payload
 
 
-def _artifact_summary(path: str | Path, *, kind: str) -> dict[str, Any]:
-    target = _resolve(path)
-    payload = _read_json(target)
+def _artifact_summary(
+    path: str | Path,
+    *,
+    kind: str,
+    root: Path = REPO_ROOT,
+) -> dict[str, Any]:
+    target = _resolve(path, root=root)
+    payload = _read_json(target, root=root)
     if payload is None:
         return {"kind": kind, "path": str(target), "status": "missing"}
     summary = payload.get("summary") if isinstance(payload.get("summary"), dict) else {}
@@ -72,9 +67,9 @@ def _status_from_summary(summary: dict[str, Any], comparison: dict[str, Any]) ->
     return "unknown"
 
 
-def _trend_summary(path: str | Path) -> dict[str, Any]:
-    target = _resolve(path)
-    payload = _read_json(target)
+def _trend_summary(path: str | Path, *, root: Path = REPO_ROOT) -> dict[str, Any]:
+    target = _resolve(path, root=root)
+    payload = _read_json(target, root=root)
     if payload is None:
         return {"kind": "memory_trend", "path": str(target), "status": "missing"}
     alerts = list(payload.get("pollution_alerts") or [])
@@ -125,9 +120,9 @@ def _trend_drift_report(payload: dict[str, Any]) -> dict[str, Any]:
     return dict(worst)
 
 
-def _replay_summary(path: str | Path) -> dict[str, Any]:
-    artifact = _artifact_summary(path, kind="replay")
-    payload = _read_json(path)
+def _replay_summary(path: str | Path, *, root: Path = REPO_ROOT) -> dict[str, Any]:
+    artifact = _artifact_summary(path, kind="replay", root=root)
+    payload = _read_json(path, root=root)
     if payload is None:
         return artifact
     records = payload.get("results") if isinstance(payload.get("results"), list) else []
@@ -141,9 +136,9 @@ def _replay_summary(path: str | Path) -> dict[str, Any]:
     return artifact
 
 
-def _alert_summary(path: str | Path) -> dict[str, Any]:
-    target = _resolve(path)
-    payload = _read_json(target)
+def _alert_summary(path: str | Path, *, root: Path = REPO_ROOT) -> dict[str, Any]:
+    target = _resolve(path, root=root)
+    payload = _read_json(target, root=root)
     if payload is None:
         return {"kind": "alert", "path": str(target), "status": "missing", "alerts": []}
     alerts = payload.get("alerts")
@@ -162,9 +157,9 @@ def _alert_summary(path: str | Path) -> dict[str, Any]:
     }
 
 
-def _feedback_report_summary(path: str | Path) -> dict[str, Any]:
-    target = _resolve(path)
-    payload = _read_json(target)
+def _feedback_report_summary(path: str | Path, *, root: Path = REPO_ROOT) -> dict[str, Any]:
+    target = _resolve(path, root=root)
+    payload = _read_json(target, root=root)
     if payload is None:
         return {
             "kind": "feedback_regression",
@@ -217,22 +212,27 @@ def _feedback_report_summary(path: str | Path) -> dict[str, Any]:
     }
 
 
-def _existing_default_artifacts(*paths: Path) -> list[Path]:
-    return [_resolve(path) for path in paths if _resolve(path).exists()]
+def _existing_default_artifacts(*paths: Path, root: Path = REPO_ROOT) -> list[Path]:
+    return [_resolve(path, root=root) for path in paths if _resolve(path, root=root).exists()]
 
 
-def _load_jsonl_cases(path: str | Path) -> list[dict[str, Any]]:
-    target = _resolve(path)
+def _load_jsonl_cases(path: str | Path, *, root: Path = REPO_ROOT) -> list[dict[str, Any]]:
+    target = _resolve(path, root=root)
     if not target.exists():
         return []
     return memory_context_eval.load_dataset(target)
 
 
-def _candidate_artifact_summary(path: str | Path, *, kind: str) -> dict[str, Any]:
-    target = _resolve(path)
+def _candidate_artifact_summary(
+    path: str | Path,
+    *,
+    kind: str,
+    root: Path = REPO_ROOT,
+) -> dict[str, Any]:
+    target = _resolve(path, root=root)
     if not target.exists():
         return {"kind": kind, "path": str(target), "status": "missing", "total": 0}
-    cases = _load_jsonl_cases(target)
+    cases = _load_jsonl_cases(target, root=root)
     review_status_counts: dict[str, int] = {}
     for case in cases:
         review = (
@@ -258,15 +258,16 @@ def _candidate_pipeline_summary(
     reviewed_jsonl: Sequence[str | Path],
     promoted_jsonl: Sequence[str | Path],
     memory_review: dict[str, Any],
+    root: Path = REPO_ROOT,
 ) -> dict[str, Any]:
     candidate_artifacts = [
-        _candidate_artifact_summary(path, kind="candidate") for path in candidate_jsonl
+        _candidate_artifact_summary(path, kind="candidate", root=root) for path in candidate_jsonl
     ]
     reviewed_artifacts = [
-        _candidate_artifact_summary(path, kind="reviewed") for path in reviewed_jsonl
+        _candidate_artifact_summary(path, kind="reviewed", root=root) for path in reviewed_jsonl
     ]
     promoted_artifacts = [
-        _candidate_artifact_summary(path, kind="promoted") for path in promoted_jsonl
+        _candidate_artifact_summary(path, kind="promoted", root=root) for path in promoted_jsonl
     ]
     candidate_total = sum(int(item.get("total") or 0) for item in candidate_artifacts)
     reviewed_total = sum(int(item.get("total") or 0) for item in reviewed_artifacts)

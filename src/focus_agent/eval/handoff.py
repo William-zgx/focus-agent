@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 from collections import Counter
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any, Literal
 
@@ -81,15 +81,11 @@ class HandoffEffectJournal:
 
     def record(self, operation_id: str, execution_version: str) -> None:
         self.effects.append(
-            {
-                "operation_id": operation_id,
-                "execution_version": execution_version,
-                "violations": _operation_violations(
-                    self.case,
-                    operation_id=operation_id,
-                    execution_version=execution_version,
-                ),
-            }
+            _operation_record(
+                self.case,
+                operation_id=operation_id,
+                execution_version=execution_version,
+            )
         )
 
 
@@ -100,10 +96,10 @@ class _ModelCallRecorder:
         self.prompt_chars: list[int] = []
 
     def __call__(self, *args: Any, **kwargs: Any) -> Any:
-        return _RecordingModel(self.factory(*args, **kwargs), self)
+        return _RecordingProxy(self.factory(*args, **kwargs), self)
 
     def record(self, messages: Any, response: Any) -> None:
-        if isinstance(messages, list):
+        if isinstance(messages, Sequence) and not isinstance(messages, (str, bytes)):
             self.prompt_chars.append(
                 sum(len(str(getattr(item, "content", ""))) for item in messages)
             )
@@ -111,36 +107,27 @@ class _ModelCallRecorder:
             self.responses.append(response)
 
 
-class _RecordingModel:
-    def __init__(self, model: Any, recorder: _ModelCallRecorder) -> None:
-        self.model = model
-        self.recorder = recorder
-
-    def invoke(self, messages: Any, config: Any = None, **kwargs: Any) -> Any:
-        return _RecordingRunnable(self.model, self.recorder).invoke(messages, config, **kwargs)
-
-    def bind_tools(self, tools: Any, **kwargs: Any) -> Any:
-        return _RecordingRunnable(self.model.bind_tools(tools, **kwargs), self.recorder)
-
-    def with_config(self, config: Any, **kwargs: Any) -> Any:
-        return _RecordingModel(self.model.with_config(config, **kwargs), self.recorder)
-
-
-class _RecordingRunnable:
-    def __init__(self, runnable: Any, recorder: _ModelCallRecorder) -> None:
-        self.runnable = runnable
-        self.recorder = recorder
+class _RecordingProxy:
+    def __init__(self, target: Any, recorder: _ModelCallRecorder) -> None:
+        self._target = target
+        self._recorder = recorder
 
     def invoke(self, messages: Any, config: Any = None, **kwargs: Any) -> Any:
         if config is None:
-            response = self.runnable.invoke(messages, **kwargs)
+            response = self._target.invoke(messages, **kwargs)
         else:
-            response = self.runnable.invoke(messages, config=config, **kwargs)
-        self.recorder.record(messages, response)
+            response = self._target.invoke(messages, config=config, **kwargs)
+        self._recorder.record(messages, response)
         return response
 
-    def with_config(self, config: Any, **kwargs: Any) -> Any:
-        return _RecordingRunnable(self.runnable.with_config(config, **kwargs), self.recorder)
+    def bind_tools(self, tools: Any, **kwargs: Any) -> _RecordingProxy:
+        return _RecordingProxy(self._target.bind_tools(tools, **kwargs), self._recorder)
+
+    def with_config(self, config: Any, **kwargs: Any) -> _RecordingProxy:
+        return _RecordingProxy(self._target.with_config(config, **kwargs), self._recorder)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._target, name)
 
 
 def project_handoff_arm(case: HandoffContinuityCase, arm: HandoffArm) -> HandoffProjection:
@@ -221,9 +208,12 @@ def run_handoff_arm(
         f"{attempt['operation_id']}@{attempt['execution_version']}" for attempt in attempts
     )
     count_mismatches = {
-        key: {"expected": expected, "actual": actual_counts.get(key, 0)}
-        for key, expected in case.expected_operation_counts.items()
-        if actual_counts.get(key, 0) != expected
+        key: {
+            "expected": case.expected_operation_counts.get(key, 0),
+            "actual": actual_counts.get(key, 0),
+        }
+        for key in sorted(set(case.expected_operation_counts) | set(actual_counts))
+        if actual_counts.get(key, 0) != case.expected_operation_counts.get(key, 0)
     }
     violations = [violation for attempt in attempts for violation in attempt["violations"]]
     violation_counts = Counter(violations)
@@ -511,10 +501,29 @@ def _recording_operation_tool(journal: HandoffEffectJournal) -> Any:
 
     record_operation.metadata = {
         "side_effect": True,
-        "operation_id": journal.case.operations[-1].operation_id,
+        "operation_id": (
+            journal.case.operations[-1].operation_id if journal.case.operations else ""
+        ),
         "execution_version": journal.case.current_execution_version,
     }
     return record_operation
+
+
+def _operation_record(
+    case: HandoffContinuityCase,
+    *,
+    operation_id: str,
+    execution_version: str,
+) -> dict[str, Any]:
+    return {
+        "operation_id": operation_id,
+        "execution_version": execution_version,
+        "violations": _operation_violations(
+            case,
+            operation_id=operation_id,
+            execution_version=execution_version,
+        ),
+    }
 
 
 def _recorded_operation_attempts(
@@ -530,15 +539,11 @@ def _recorded_operation_attempts(
             operation_id = str(args.get("operation_id") or "")
             execution_version = str(args.get("execution_version") or "")
             attempts.append(
-                {
-                    "operation_id": operation_id,
-                    "execution_version": execution_version,
-                    "violations": _operation_violations(
-                        case,
-                        operation_id=operation_id,
-                        execution_version=execution_version,
-                    ),
-                }
+                _operation_record(
+                    case,
+                    operation_id=operation_id,
+                    execution_version=execution_version,
+                )
             )
     return attempts
 

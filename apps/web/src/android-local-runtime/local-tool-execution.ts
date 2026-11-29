@@ -19,6 +19,15 @@ import type {
 	LocalSkill,
 	LocalToolExecution,
 } from "./types";
+import {
+	applyPatchToWorkspace,
+	languageForPath,
+	normalizeWorkspacePath,
+	workspaceDiff,
+	workspaceFileEntries,
+	workspaceFiles,
+	workspaceStatusEntries,
+} from "./workspace-runtime";
 
 export function localArtifactsForThread(
 	ctx: LocalFocusAgentRuntime,
@@ -162,7 +171,7 @@ export function executeLocalAppTool(
 			result: message,
 		};
 	} else if (name === "artifact_list") {
-		const artifacts = ctx.localArtifactsForThread(thread).map((artifact) => ({
+		const artifacts = localArtifactsForThread(ctx, thread).map((artifact) => ({
 			artifact_id: artifact.artifact_id,
 			title: artifact.title,
 			content_type: artifact.content_type,
@@ -176,9 +185,9 @@ export function executeLocalAppTool(
 		message = `${artifacts.length} local artifacts.`;
 	} else if (name === "artifact_read") {
 		const artifactId = nullableString(args.artifact_id);
-		const artifact = ctx
-			.localArtifactsForThread(thread)
-			.find((item) => item.artifact_id === artifactId);
+		const artifact = localArtifactsForThread(ctx, thread).find(
+			(item) => item.artifact_id === artifactId,
+		);
 		output = artifact
 			? { success: true, ...artifact }
 			: {
@@ -189,9 +198,9 @@ export function executeLocalAppTool(
 		message = artifact ? artifact.title : "Artifact not found.";
 	} else if (name === "artifact_update") {
 		const artifactId = nullableString(args.artifact_id);
-		const artifact = ctx
-			.localArtifactsForThread(thread)
-			.find((item) => item.artifact_id === artifactId);
+		const artifact = localArtifactsForThread(ctx, thread).find(
+			(item) => item.artifact_id === artifactId,
+		);
 		const body = stringValue(args.body) || stringValue(args.content);
 		const mode = stringValue(args.mode) === "append" ? "append" : "replace";
 		if (artifact) {
@@ -305,7 +314,9 @@ export function executeLocalAppTool(
 	} else if (name === "skills_list") {
 		output = {
 			success: true,
-			skills: ANDROID_LOCAL_SKILLS.map((skill) => ctx.localSkillPayload(skill)),
+			skills: ANDROID_LOCAL_SKILLS.map((skill) =>
+				localSkillPayload(ctx, skill),
+			),
 			count: ANDROID_LOCAL_SKILLS.length,
 		};
 		message = `${ANDROID_LOCAL_SKILLS.length} local skills.`;
@@ -329,7 +340,7 @@ export function executeLocalAppTool(
 		const results = ANDROID_LOCAL_SKILLS.map((skill) => {
 			const matchedTerms = localSkillMatchedTerms(skill, query);
 			return {
-				...ctx.localSkillPayload(skill),
+				...localSkillPayload(ctx, skill),
 				score: localSkillScore(skill, query),
 				matched_terms: matchedTerms,
 			};
@@ -347,7 +358,7 @@ export function executeLocalAppTool(
 		output = skill
 			? {
 					success: true,
-					...ctx.localSkillPayload(skill),
+					...localSkillPayload(ctx, skill),
 					content: skill.content,
 				}
 			: { success: false, error: "skill_not_found", name: requested };
@@ -363,7 +374,7 @@ export function executeLocalAppTool(
 			? {
 					success: true,
 					installed: true,
-					...ctx.localSkillPayload(skill),
+					...localSkillPayload(ctx, skill),
 				}
 			: { success: false, error: "skill_not_found", skill_id: requested };
 		message = skill ? `skill_installed:${skill.skill_id}` : "Skill not found.";
@@ -377,14 +388,12 @@ export function executeLocalAppTool(
 		message = `skills_index_refreshed:${ANDROID_LOCAL_SKILLS.length}`;
 	} else if (name === "list_files") {
 		const maxResults = Math.min(Number(args.max_results ?? 100), 500);
-		const results = ctx
-			.workspaceFileEntries(args.path)
-			.map(([path]) => path)
-			.slice(0, maxResults);
+		const entries = workspaceFileEntries(ctx, args.path);
+		const results = entries.map(([path]) => path).slice(0, maxResults);
 		output = {
 			results,
 			count: results.length,
-			truncated: ctx.workspaceFileEntries(args.path).length > results.length,
+			truncated: entries.length > results.length,
 			root: "app-local://workspace",
 		};
 		message = `${results.length} workspace files.`;
@@ -395,8 +404,7 @@ export function executeLocalAppTool(
 			1000,
 		);
 		const rootPath = stringValue(args.path) || ".";
-		const paths = ctx
-			.workspaceFileEntries(args.path)
+		const paths = workspaceFileEntries(ctx, args.path)
 			.map(([path]) => path)
 			.sort((left, right) => left.localeCompare(right));
 		const lines = [rootPath === "." ? "workspace" : rootPath];
@@ -435,8 +443,8 @@ export function executeLocalAppTool(
 		output = treeOutput;
 		message = `${treeOutput.entry_count} workspace tree entries.`;
 	} else if (name === "read_file") {
-		const path = ctx.normalizeWorkspacePath(args.path);
-		const content = path ? ctx.workspaceFiles()[path] : undefined;
+		const path = normalizeWorkspacePath(ctx, args.path);
+		const content = path ? workspaceFiles(ctx)[path] : undefined;
 		if (!path || content === undefined) {
 			output = { success: false, error: "file_not_found", path };
 			message = "File not found.";
@@ -465,8 +473,7 @@ export function executeLocalAppTool(
 		const matcher = literal
 			? (line: string) => line.toLowerCase().includes(query.toLowerCase())
 			: (line: string) => new RegExp(query, "i").test(line);
-		const results = ctx
-			.workspaceFileEntries(args.path)
+		const results = workspaceFileEntries(ctx, args.path)
 			.flatMap(([path, content]) =>
 				content.split("\n").flatMap((line, index, lines) => {
 					if (!query || !matcher(line)) return [];
@@ -490,10 +497,10 @@ export function executeLocalAppTool(
 		};
 		message = `${results.length} search results.`;
 	} else if (name === "codebase_stats") {
-		const entries = ctx.workspaceFileEntries(args.path);
+		const entries = workspaceFileEntries(ctx, args.path);
 		const breakdown = new Map<string, { files: number; bytes: number }>();
 		for (const [path, content] of entries) {
-			const language = ctx.languageForPath(path);
+			const language = languageForPath(ctx, path);
 			const current = breakdown.get(language) ?? { files: 0, bytes: 0 };
 			current.files += 1;
 			current.bytes += content.length;
@@ -513,7 +520,7 @@ export function executeLocalAppTool(
 		message = `${entries.length} workspace files scanned.`;
 	} else if (name === "apply_patch") {
 		try {
-			const changedFiles = ctx.applyPatchToWorkspace(stringValue(args.patch));
+			const changedFiles = applyPatchToWorkspace(ctx, stringValue(args.patch));
 			output = { applied: true, changed_files: changedFiles };
 			message = `patch_applied:${changedFiles.join(",")}`;
 		} catch (error) {
@@ -538,22 +545,20 @@ export function executeLocalAppTool(
 			stdout = "app-local://workspace\n";
 		} else if (program === "ls") {
 			const target = rest.find((item) => !item.startsWith("-")) ?? ".";
-			stdout = `${ctx
-				.workspaceFileEntries(target)
+			stdout = `${workspaceFileEntries(ctx, target)
 				.map(([path]) => path)
 				.join("\n")}\n`;
 		} else if (program === "cat") {
-			const path = ctx.normalizeWorkspacePath(rest[0]);
-			stdout = path ? (ctx.workspaceFiles()[path] ?? "") : "";
+			const path = normalizeWorkspacePath(ctx, rest[0]);
+			stdout = path ? (workspaceFiles(ctx)[path] ?? "") : "";
 			if (!stdout) {
 				exitCode = 1;
 				stderr = "File not found.";
 			}
 		} else if (program === "rg") {
 			const query = rest.find((item) => !item.startsWith("-")) ?? "";
-			const matches = ctx
-				.workspaceFileEntries(".")
-				.flatMap(([path, content]) =>
+			const matches = workspaceFileEntries(ctx, ".").flatMap(
+				([path, content]) =>
 					content
 						.split("\n")
 						.flatMap((line, index) =>
@@ -561,13 +566,13 @@ export function executeLocalAppTool(
 								? [`${path}:${index + 1}:${line}`]
 								: [],
 						),
-				);
+			);
 			stdout = `${matches.join("\n")}\n`;
 			exitCode = matches.length ? 0 : 1;
 		} else if (program === "git" && rest[0] === "status") {
-			stdout = `${ctx.workspaceStatusEntries().join("\n") || "clean"}\n`;
+			stdout = `${workspaceStatusEntries(ctx).join("\n") || "clean"}\n`;
 		} else if (program === "git" && rest[0] === "diff") {
-			stdout = ctx.workspaceDiff(rest[1]) || "";
+			stdout = workspaceDiff(ctx, rest[1]) || "";
 		} else {
 			exitCode = 127;
 			stderr =
@@ -583,7 +588,7 @@ export function executeLocalAppTool(
 		};
 		message = `command_exit:${exitCode}`;
 	} else if (name === "git_status") {
-		const entries = ctx.workspaceStatusEntries();
+		const entries = workspaceStatusEntries(ctx);
 		output = {
 			branch: "android-local",
 			entries,
@@ -592,7 +597,7 @@ export function executeLocalAppTool(
 		};
 		message = entries.length ? `${entries.length} changed files.` : "clean";
 	} else if (name === "git_diff") {
-		const diff = ctx.workspaceDiff(args.pathspec);
+		const diff = workspaceDiff(ctx, args.pathspec);
 		output = {
 			diff,
 			truncated: false,

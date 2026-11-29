@@ -7,6 +7,9 @@ from langchain.messages import ToolMessage
 
 from .tool_execution_types import ToolExecutionInput, ToolExecutionResult
 
+_HARNESS_OPERATION_KEYS = frozenset({"operation_id", "execution_version", "superseded_by"})
+_FINGERPRINT_KEYS = frozenset({"operation_fingerprint", "operation_fingerprint_redacted_args"})
+
 
 def build_tool_error_message(
     *,
@@ -116,21 +119,15 @@ def annotate_tool_result_runtime(
         artifact = {}
     existing_runtime = artifact.get("runtime")
     merged_runtime = dict(existing_runtime or {}) if isinstance(existing_runtime, dict) else {}
-    for restricted_key in (
-        "operation_id",
-        "execution_version",
-        "superseded_by",
-        "operation_fingerprint",
-        "operation_fingerprint_redacted_args",
-    ):
+    for restricted_key in _HARNESS_OPERATION_KEYS | _FINGERPRINT_KEYS:
         merged_runtime.pop(restricted_key, None)
     for key, value in clean_runtime_info.items():
-        if key in {"operation_fingerprint", "operation_fingerprint_redacted_args"}:
+        if key in _FINGERPRINT_KEYS:
             merged_runtime[key] = value
-        elif key not in {"operation_id", "execution_version", "superseded_by"}:
+        elif key not in _HARNESS_OPERATION_KEYS:
             merged_runtime.setdefault(key, value)
     for key, value in (harness_operation_metadata or {}).items():
-        if key in {"operation_id", "execution_version", "superseded_by"}:
+        if key in _HARNESS_OPERATION_KEYS:
             merged_runtime[key] = value
     artifact["runtime"] = merged_runtime
     result.message.artifact = artifact

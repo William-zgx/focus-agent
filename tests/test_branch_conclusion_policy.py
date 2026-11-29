@@ -295,7 +295,7 @@ def test_sibling_handoff_seed_drops_parent_turn_instructions():
     assert child_state["branch_meta"]["branch_fork_message_count"] == 0
 
 
-def test_branch_service_prefers_helper_model_for_internal_flows(monkeypatch):
+def test_branch_service_prefers_helper_model_for_internal_flows():
     captured: dict[str, object] = {}
 
     def fake_create_chat_model(
@@ -311,12 +311,11 @@ def test_branch_service_prefers_helper_model_for_internal_flows(monkeypatch):
         captured["settings"] = settings
         return object()
 
-    monkeypatch.setattr("focus_agent.services.branches.create_chat_model", fake_create_chat_model)
-
     service = BranchService(
         settings=Settings(model="ollama:gemma4-hauhau:q8", helper_model="openai:deepseek-reasoner"),
         graph=object(),
         repo=FakeRepo(),
+        model_factory=fake_create_chat_model,
     )
 
     assert service.proposal_model is not None
@@ -326,7 +325,7 @@ def test_branch_service_prefers_helper_model_for_internal_flows(monkeypatch):
     assert captured["settings"] is not None
 
 
-def test_branch_service_falls_back_to_main_model_when_helper_model_is_unset(monkeypatch):
+def test_branch_service_falls_back_to_main_model_when_helper_model_is_unset():
     captured: dict[str, object] = {}
 
     def fake_create_chat_model(
@@ -342,12 +341,11 @@ def test_branch_service_falls_back_to_main_model_when_helper_model_is_unset(monk
         captured["settings"] = settings
         return object()
 
-    monkeypatch.setattr("focus_agent.services.branches.create_chat_model", fake_create_chat_model)
-
     service = BranchService(
         settings=Settings(model="moonshot:kimi-k2.6", helper_model=None),
         graph=object(),
         repo=FakeRepo(),
+        model_factory=fake_create_chat_model,
     )
 
     assert service.proposal_model is not None

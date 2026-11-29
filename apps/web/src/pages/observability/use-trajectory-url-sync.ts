@@ -84,7 +84,7 @@ export function useTrajectoryUrlSync({
 		const nextHref = `${url.pathname}${query ? `?${query}` : ""}${url.hash}`;
 		const currentHref = `${url.pathname}${url.search}${url.hash}`;
 		if (nextHref !== currentHref) {
-			window.history.replaceState({}, "", nextHref);
+			window.history.replaceState(window.history.state, "", nextHref);
 		}
 	}, [
 		fallbackOnly,

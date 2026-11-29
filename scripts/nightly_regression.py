@@ -67,10 +67,10 @@ def _now_iso() -> str:
     return datetime.now(UTC).isoformat().replace("+00:00", "Z")
 
 
-def _resolve(path: str | Path) -> Path:
+def _resolve(path: str | Path, *, root: Path | None = None) -> Path:
     target = Path(path).expanduser()
     if not target.is_absolute():
-        target = REPO_ROOT / target
+        target = (Path(root) if root is not None else REPO_ROOT) / target
     return target
 
 
@@ -78,8 +78,8 @@ def _command_text(command: Sequence[str]) -> str:
     return shlex.join(tuple(command))
 
 
-def _read_json(path: str | Path) -> dict[str, Any] | None:
-    target = _resolve(path)
+def _read_json(path: str | Path, *, root: Path | None = None) -> dict[str, Any] | None:
+    target = _resolve(path, root=root)
     if not target.exists():
         return None
     payload = json.loads(target.read_text(encoding="utf-8"))
@@ -99,9 +99,14 @@ def _history_generated_at(payload: dict[str, Any]) -> str | None:
     return str(generated_at) if generated_at else None
 
 
-def _history_record(path: str | Path, *, source: str) -> dict[str, Any]:
-    target = _resolve(path)
-    payload = _read_json(target)
+def _history_record(
+    path: str | Path,
+    *,
+    source: str,
+    root: Path | None = None,
+) -> dict[str, Any]:
+    target = _resolve(path, root=root)
+    payload = _read_json(target, root=root)
     if payload is None:
         return {
             "generated_at": None,
@@ -120,10 +125,14 @@ def _history_record(path: str | Path, *, source: str) -> dict[str, Any]:
     }
 
 
-def _history_paths(history_dir: str | Path | None) -> list[Path]:
+def _history_paths(
+    history_dir: str | Path | None,
+    *,
+    root: Path | None = None,
+) -> list[Path]:
     if history_dir is None:
         return []
-    target = _resolve(history_dir)
+    target = _resolve(history_dir, root=root)
     if not target.exists():
         return []
     return sorted(path for path in target.glob("*.json") if path.is_file())
@@ -134,16 +143,20 @@ def _history_metadata(
     previous_report_json: str | Path | None,
     history_json: Sequence[str | Path],
     history_dir: str | Path | None,
+    root: Path | None = None,
 ) -> dict[str, Any]:
-    explicit_history = [_resolve(path) for path in history_json]
-    history_dir_path = _resolve(history_dir) if history_dir is not None else None
+    explicit_history = [_resolve(path, root=root) for path in history_json]
+    history_dir_path = _resolve(history_dir, root=root) if history_dir is not None else None
     records: list[dict[str, Any]]
     if previous_report_json is not None:
-        records = [_history_record(previous_report_json, source="previous")]
+        records = [_history_record(previous_report_json, source="previous", root=root)]
     else:
-        records = [_history_record(path, source="explicit_history") for path in explicit_history]
+        records = [
+            _history_record(path, source="explicit_history", root=root) for path in explicit_history
+        ]
         records.extend(
-            _history_record(path, source="history_dir") for path in _history_paths(history_dir)
+            _history_record(path, source="history_dir", root=root)
+            for path in _history_paths(history_dir, root=root)
         )
 
     available = [record for record in records if record.get("status") == "available"]
@@ -161,7 +174,7 @@ def _history_metadata(
         "baseline_status": "available" if baseline is not None else "missing",
         "explicit_history_json": [str(path) for path in explicit_history],
         "history_dir": str(history_dir_path) if history_dir_path is not None else None,
-        "previous_report_json": str(_resolve(previous_report_json))
+        "previous_report_json": str(_resolve(previous_report_json, root=root))
         if previous_report_json is not None
         else None,
         "source_count": len(records),
@@ -234,8 +247,10 @@ def _write_history_entry(
     history_dir: str | Path,
     payload: dict[str, Any],
     report_json: Path,
+    root: Path | None = None,
 ) -> Path:
-    target_dir = _resolve(history_dir)
+    active_root = Path(root) if root is not None else REPO_ROOT
+    target_dir = _resolve(history_dir, root=active_root)
     target_dir.mkdir(parents=True, exist_ok=True)
     generated_at = str(payload["meta"]["generated_at"])
     target = target_dir / _history_filename(generated_at)
@@ -252,7 +267,7 @@ def _write_history_entry(
         "delta": payload["delta"],
         "meta": {
             "generated_at": generated_at,
-            "root": str(REPO_ROOT),
+            "root": str(active_root),
             "source_report_json": str(report_json),
             "suite": "nightly_regression_history",
         },
@@ -283,19 +298,23 @@ def build_nightly_report(
     candidate_reviewer: str | None = None,
     candidate_review_note: str | None = None,
     feedback_report_json: str | Path = DEFAULT_FEEDBACK_REGRESSION_JSON,
+    root: str | Path | None = None,
 ) -> dict[str, Any]:
-    memory_eval = _artifact_summary(memory_eval_json, kind="memory_eval")
-    memory_trend = _trend_summary(memory_trend_json)
+    active_root = Path(root) if root is not None else REPO_ROOT
+    memory_eval = _artifact_summary(memory_eval_json, kind="memory_eval", root=active_root)
+    memory_trend = _trend_summary(memory_trend_json, root=active_root)
     replay_inputs = (
-        _existing_default_artifacts(DEFAULT_REPLAY_JSON)
+        _existing_default_artifacts(DEFAULT_REPLAY_JSON, root=active_root)
         if replay_json is None
         else list(replay_json)
     )
     alert_inputs = (
-        _existing_default_artifacts(DEFAULT_ALERT_JSON) if alert_json is None else list(alert_json)
+        _existing_default_artifacts(DEFAULT_ALERT_JSON, root=active_root)
+        if alert_json is None
+        else list(alert_json)
     )
     candidate_inputs = (
-        _existing_default_artifacts(DEFAULT_CANDIDATE_JSONL)
+        _existing_default_artifacts(DEFAULT_CANDIDATE_JSONL, root=active_root)
         if candidate_jsonl is None
         else list(candidate_jsonl)
     )
@@ -307,18 +326,18 @@ def build_nightly_report(
         else list(candidate_inputs)
     )
     reviewed_inputs = (
-        _existing_default_artifacts(DEFAULT_REVIEWED_JSONL)
+        _existing_default_artifacts(DEFAULT_REVIEWED_JSONL, root=active_root)
         if candidate_reviewed_jsonl is None
         else list(candidate_reviewed_jsonl)
     )
     promoted_inputs = (
-        _existing_default_artifacts(DEFAULT_PROMOTED_JSONL)
+        _existing_default_artifacts(DEFAULT_PROMOTED_JSONL, root=active_root)
         if candidate_promoted_jsonl is None
         else list(candidate_promoted_jsonl)
     )
-    replay = [_replay_summary(path) for path in replay_inputs]
-    alerts = [_alert_summary(path) for path in alert_inputs]
-    feedback_report = _feedback_report_summary(feedback_report_json)
+    replay = [_replay_summary(path, root=active_root) for path in replay_inputs]
+    alerts = [_alert_summary(path, root=active_root) for path in alert_inputs]
+    feedback_report = _feedback_report_summary(feedback_report_json, root=active_root)
     feedback_summary = (
         feedback_report.get("summary") if isinstance(feedback_report.get("summary"), dict) else {}
     )
@@ -340,6 +359,7 @@ def build_nightly_report(
         reviewed_jsonl=reviewed_inputs,
         promoted_jsonl=promoted_inputs,
         memory_review=memory_review,
+        root=active_root,
     )
     replay_pipeline = _replay_pipeline_summary(replay)
     alert_count = len(memory_trend.get("pollution_alerts") or []) + sum(
@@ -377,10 +397,12 @@ def build_nightly_report(
     )
     candidate_outputs = {
         "golden_write": "disabled",
-        "sources": [str(_resolve(path)) for path in candidate_inputs],
-        "review_sources": [str(_resolve(path)) for path in candidate_review_inputs],
-        "reviewed_outputs": [str(_resolve(path)) for path in reviewed_inputs],
-        "promoted_outputs": [str(_resolve(path)) for path in promoted_inputs],
+        "sources": [str(_resolve(path, root=active_root)) for path in candidate_inputs],
+        "review_sources": [
+            str(_resolve(path, root=active_root)) for path in candidate_review_inputs
+        ],
+        "reviewed_outputs": [str(_resolve(path, root=active_root)) for path in reviewed_inputs],
+        "promoted_outputs": [str(_resolve(path, root=active_root)) for path in promoted_inputs],
         "review_status": memory_review["status"],
         "pending_case_ids": list(memory_review.get("pending_case_ids") or []),
         "promoted_case_ids": list(memory_review.get("promoted_case_ids") or []),
@@ -400,7 +422,7 @@ def build_nightly_report(
                     str(memory_eval_json),
                 )
             ),
-            "artifact": str(_resolve(memory_eval_json)),
+            "artifact": str(_resolve(memory_eval_json, root=active_root)),
             "status": "available" if memory_eval.get("status") != "missing" else "missing",
         },
         {
@@ -415,7 +437,7 @@ def build_nightly_report(
                     str(memory_trend_json),
                 )
             ),
-            "artifact": str(_resolve(memory_trend_json)),
+            "artifact": str(_resolve(memory_trend_json, root=active_root)),
             "status": "available" if memory_trend.get("status") != "missing" else "missing",
         },
         {
@@ -434,7 +456,10 @@ def build_nightly_report(
                     str(replay_inputs[0] if replay_inputs else DEFAULT_REPLAY_JSON),
                 )
             ),
-            "artifact": [str(_resolve(path)) for path in (replay_inputs or [DEFAULT_REPLAY_JSON])],
+            "artifact": [
+                str(_resolve(path, root=active_root))
+                for path in (replay_inputs or [DEFAULT_REPLAY_JSON])
+            ],
             "status": "available" if replay_inputs else "not_configured",
         },
         {
@@ -449,7 +474,10 @@ def build_nightly_report(
                     str(alert_inputs[0] if alert_inputs else DEFAULT_ALERT_JSON),
                 )
             ),
-            "artifact": [str(_resolve(path)) for path in (alert_inputs or [DEFAULT_ALERT_JSON])],
+            "artifact": [
+                str(_resolve(path, root=active_root))
+                for path in (alert_inputs or [DEFAULT_ALERT_JSON])
+            ],
             "status": "available" if alert_inputs else "not_configured",
         },
         {
@@ -464,7 +492,7 @@ def build_nightly_report(
                     str(feedback_report_json),
                 )
             ),
-            "artifact": str(_resolve(feedback_report_json)),
+            "artifact": str(_resolve(feedback_report_json, root=active_root)),
             "status": "available"
             if feedback_report.get("status") != "not_configured"
             else "not_configured",
@@ -512,6 +540,7 @@ def build_nightly_report(
         previous_report_json=previous_report_json,
         history_json=history_json,
         history_dir=history_dir,
+        root=active_root,
     )
     baseline = history.pop("baseline")
     baseline_summary = baseline.get("summary") if isinstance(baseline, dict) else None
@@ -553,7 +582,7 @@ def build_nightly_report(
         "meta": {
             "suite": "nightly_regression",
             "generated_at": _now_iso(),
-            "root": str(REPO_ROOT),
+            "root": str(active_root),
             "golden_write": "disabled",
         },
         "commands": commands,
@@ -579,12 +608,14 @@ def write_nightly_report(
     *,
     append_history: bool = True,
     history_dir: str | Path | None = DEFAULT_HISTORY_DIR,
+    root: str | Path | None = None,
     **kwargs: Any,
 ) -> Path:
-    target = _resolve(path)
+    active_root = Path(root) if root is not None else REPO_ROOT
+    target = _resolve(path, root=active_root)
     memory_context_eval._reject_golden_dataset_output(target, operation="nightly reports")
     target.parent.mkdir(parents=True, exist_ok=True)
-    payload = build_nightly_report(history_dir=history_dir, **kwargs)
+    payload = build_nightly_report(history_dir=history_dir, root=active_root, **kwargs)
     history_append = {
         "enabled": bool(append_history and history_dir is not None),
         "path": None,
@@ -595,6 +626,7 @@ def write_nightly_report(
             history_dir=history_dir,
             payload=payload,
             report_json=target,
+            root=active_root,
         )
         history_append = {
             "enabled": True,

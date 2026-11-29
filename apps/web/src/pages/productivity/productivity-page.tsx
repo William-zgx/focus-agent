@@ -79,13 +79,13 @@ export function ProductivityPage({ mode }: { mode: ProductivityPageMode }) {
 	const notesQuery = useQuery({
 		queryKey: queryKeys.productivityNotes(noteFiltersKey),
 		queryFn: () => client.listNotes(noteRequest),
-		enabled: ready,
+		enabled: ready && mode === "notes",
 	});
 	const tasksQuery = useQuery({
 		queryKey: queryKeys.productivityTasks(sourceKind || "active"),
 		queryFn: () =>
 			client.listTasks({ limit: 80, source_kind: sourceKind || undefined }),
-		enabled: ready,
+		enabled: ready && mode === "tasks",
 	});
 	const notes = notesQuery.data?.items ?? [];
 	const tasks = tasksQuery.data?.items ?? [];
@@ -443,6 +443,18 @@ type ProductivitySource = {
 	source_url?: string | null;
 };
 
+function safeSourceHref(rawUrl?: string | null): string | null {
+	if (!rawUrl) return null;
+	try {
+		const parsed = new URL(rawUrl);
+		return parsed.protocol === "http:" || parsed.protocol === "https:"
+			? parsed.href
+			: null;
+	} catch {
+		return null;
+	}
+}
+
 function SourceAffordance({
 	isChineseUi,
 	source,
@@ -464,11 +476,12 @@ function SourceAffordance({
 		source.source_note_id ??
 		source.source_artifact_id ??
 		"";
-	if (source.source_url) {
+	const safeSourceUrl = safeSourceHref(source.source_url);
+	if (safeSourceUrl) {
 		return (
 			<a
 				className="fa-productivity-source-link"
-				href={source.source_url}
+				href={safeSourceUrl}
 				rel="noreferrer"
 				target="_blank"
 			>

@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import sys
 from typing import Any
 
 from langgraph.config import get_stream_writer
@@ -16,7 +15,7 @@ def emit_runtime_tool_event(
     **payload: Any,
 ) -> None:
     try:
-        writer = _stream_writer()
+        writer = get_stream_writer()
     except Exception:  # noqa: BLE001
         return
     metadata = getattr(item.tool, "metadata", None)
@@ -31,11 +30,3 @@ def emit_runtime_tool_event(
             **payload,
         }
     )
-
-
-def _stream_writer() -> Any:
-    facade = sys.modules.get("focus_agent.capabilities.tool_runtime")
-    facade_getter = getattr(facade, "get_stream_writer", None)
-    if callable(facade_getter):
-        return facade_getter()
-    return get_stream_writer()

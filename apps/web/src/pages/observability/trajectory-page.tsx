@@ -77,7 +77,7 @@ export function TrajectoryPage() {
 		data: listData,
 		isLoading: isListLoading,
 		error: listError,
-	} = useTrajectoryList(deferredFilters);
+	} = useTrajectoryList(deferredFilters, { enabled: !isOverviewRoute });
 	const {
 		data: overviewData,
 		isLoading: isStatsLoading,
@@ -85,8 +85,10 @@ export function TrajectoryPage() {
 	} = useObservabilityOverview({
 		...deferredFilters,
 	});
-	const { data: detailData, isLoading: isDetailLoading } =
-		useTrajectoryDetail(selectedTurnId);
+	const { data: detailData, isLoading: isDetailLoading } = useTrajectoryDetail(
+		selectedTurnId,
+		{ enabled: !isOverviewRoute },
+	);
 	const selected = detailData?.item ?? null;
 	const {
 		activeTurnLabel,

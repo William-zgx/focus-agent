@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
 from ..capabilities import ToolRegistry
@@ -26,6 +27,7 @@ def build_graph(
     harness_services: HarnessToolServices | None = None,
     run_manager: Any | None = None,
     agent_definition_registry: Any | None = None,
+    chat_model_factory: Callable[..., Any] | None = None,
 ):
     return build_loop_graph(
         settings=settings,
@@ -41,7 +43,7 @@ def build_graph(
         harness_services=harness_services,
         run_manager=run_manager,
         agent_definition_registry=agent_definition_registry,
-        chat_model_factory=create_chat_model,
+        chat_model_factory=chat_model_factory or create_chat_model,
     )
 
 

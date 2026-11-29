@@ -4,7 +4,6 @@ import type {
 	FocusAgentAdminConfig,
 	FocusAgentApplyMergeDecisionRequest,
 	FocusAgentApplyMergeDecisionResponse,
-	FocusAgentAuditEventListResponse,
 	FocusAgentBranchActionProposal,
 	FocusAgentBranchDecisionConfig,
 	FocusAgentBranchDecisionEvent,
@@ -13,39 +12,20 @@ import type {
 	FocusAgentHarnessRunRequest,
 	FocusAgentMergeProposal,
 	FocusAgentModelsResponse,
-	FocusAgentSessionListResponse,
 	FocusAgentUser,
-	FocusAgentUserListResponse,
 	ThreadResolution,
 	ThreadStateResponse,
 } from "@focus-agent/web-sdk";
-import { handleAdminConfig, touchAdminConfig } from "./admin-runtime";
+import { handleAdminConfig } from "./admin-runtime";
 import {
-	handleAgent,
-	handleLocalAgentContext,
-	handleLocalAgentDelegation,
-	handleLocalAgentMemory,
-	handleLocalAgentModelRouter,
-	handleLocalAgentTaskLedger,
-	localAgentEmptyList,
 	localCapabilities,
 	localContextEvidenceRecord,
 	localEnabledTools,
-	localRoleDecision,
-	localRolePolicy,
 	localSelectedSkills,
 	localSkillCatalogItems,
 	localTool,
 	localToolEnabled,
 } from "./agent-runtime";
-import {
-	auditEvents,
-	handleAuth,
-	handleConversations,
-	sessionList,
-	touchConversation,
-	userList,
-} from "./auth-conversation-runtime";
 import {
 	applyMergeDecision,
 	branchDecisionConfig,
@@ -70,76 +50,29 @@ import {
 } from "./constants";
 import { errorResponse, id, nowIso, routeSegments } from "./helpers";
 import { LocalRunCancellationRegistry } from "./local-run-cancellation";
-import {
-	executeLocalAppTool,
-	localArtifactsForThread,
-	localSkillPayload,
-} from "./local-tool-execution";
-import {
-	localAppToolPlan,
-	localArtifactIdFromMessage,
-	localMemoryIdFromMessage,
-} from "./local-tool-planning";
+import { executeLocalAppTool } from "./local-tool-execution";
+import { localAppToolPlan } from "./local-tool-planning";
 import { handleLocalV1 } from "./local-v1-runtime";
-import {
-	handleMemory,
-	handleObservability,
-	localMemoryRecords,
-	localObservabilityOverview,
-	localTrajectoryDetail,
-	localTrajectoryList,
-	localTrajectoryPromotion,
-	localTrajectoryReplay,
-	localTrajectoryStats,
-	localTrajectorySummary,
-} from "./memory-observability-runtime";
 import {
 	readSecureModelSecrets,
 	writeSecureModelSecrets,
 } from "./model-provider";
 import {
 	adminConfigResponse,
-	chatMessages,
 	modelProvider,
 	modelProviderLabel,
 	modelsResponse,
 	providerConfigForModel,
-	providerMatchesModelPrefix,
-	threadMessagesForProvider,
 } from "./model-runtime";
 import { initialState, localUser, normalizeStoredState } from "./state";
 import { handleV2, streamRun } from "./stream-runtime";
-import {
-	handleBranchDecisions,
-	handleBranches,
-	handleThreads,
-} from "./thread-branch-routes";
 import type {
-	ChatCompletionMessage,
 	JsonRecord,
-	LocalArtifact,
 	LocalRuntimeSequence,
 	LocalRuntimeState,
-	LocalSkill,
 	LocalToolExecution,
-	LocalWebFetchResult,
-	LocalWebSearchResult,
 	ResolvedLocalModelProvider,
 } from "./types";
-import {
-	applyPatchToWorkspace,
-	fileDiff,
-	languageForPath,
-	localCommandFromMessage,
-	localPatchFromMessage,
-	localWorkspacePathFromMessage,
-	normalizeWorkspacePath,
-	workspaceBaseFiles,
-	workspaceDiff,
-	workspaceFileEntries,
-	workspaceFiles,
-	workspaceStatusEntries,
-} from "./workspace-runtime";
 
 export function createLocalFocusAgentFetch(): typeof fetch {
 	const runtime = new LocalFocusAgentRuntime();
@@ -191,10 +124,16 @@ export class LocalFocusAgentRuntime {
 		await this.ensureSecrets();
 
 		if (segments[0] === "v1") {
-			return this.handleV1(method, segments.slice(1), url.searchParams, init);
+			return handleLocalV1(
+				this,
+				method,
+				segments.slice(1),
+				url.searchParams,
+				init,
+			);
 		}
 		if (segments[0] === "v2") {
-			return this.handleV2(method, segments.slice(1), init);
+			return handleV2(this, method, segments.slice(1), init);
 		}
 		return errorResponse(404, "Unsupported local runtime endpoint.");
 	}
@@ -308,10 +247,6 @@ export class LocalFocusAgentRuntime {
 		});
 	}
 
-	localAgentEmptyList(limit = 50) {
-		return localAgentEmptyList(this, limit);
-	}
-
 	localTool(name: string) {
 		return localTool(this, name);
 	}
@@ -328,14 +263,6 @@ export class LocalFocusAgentRuntime {
 		return localCapabilities(this);
 	}
 
-	localRolePolicy() {
-		return localRolePolicy(this);
-	}
-
-	localRoleDecision(message: string, role = "planner") {
-		return localRoleDecision(this, message, role);
-	}
-
 	localSkillCatalogItems() {
 		return localSkillCatalogItems(this);
 	}
@@ -350,92 +277,8 @@ export class LocalFocusAgentRuntime {
 		return localContextEvidenceRecord(this, input);
 	}
 
-	handleLocalAgentMemory(
-		method: string,
-		subresource?: string,
-		third?: string,
-		limit = 50,
-	): Response {
-		return handleLocalAgentMemory(this, method, subresource, third, limit);
-	}
-
-	handleLocalAgentDelegation(
-		method: string,
-		subresource?: string,
-		limit = 50,
-		init?: RequestInit,
-	): Response {
-		return handleLocalAgentDelegation(this, method, subresource, limit, init);
-	}
-
-	handleLocalAgentModelRouter(
-		method: string,
-		subresource?: string,
-		limit = 50,
-		init?: RequestInit,
-	): Response {
-		return handleLocalAgentModelRouter(this, method, subresource, limit, init);
-	}
-
-	handleLocalAgentContext(
-		method: string,
-		subresource?: string,
-		limit = 50,
-		init?: RequestInit,
-	): Response {
-		return handleLocalAgentContext(this, method, subresource, limit, init);
-	}
-
-	handleLocalAgentTaskLedger(
-		method: string,
-		subresource?: string,
-		limit = 50,
-		init?: RequestInit,
-	): Response {
-		return handleLocalAgentTaskLedger(this, method, subresource, limit, init);
-	}
-
-	localMemoryRecords() {
-		return localMemoryRecords(this);
-	}
-
-	localTrajectoryList(searchParams: URLSearchParams) {
-		return localTrajectoryList(this, searchParams);
-	}
-
-	localTrajectorySummary(thread: ThreadStateResponse) {
-		return localTrajectorySummary(this, thread);
-	}
-
-	localTrajectoryDetail(turnId: string) {
-		return localTrajectoryDetail(this, turnId);
-	}
-
-	localTrajectoryStats() {
-		return localTrajectoryStats(this);
-	}
-
-	localObservabilityOverview(searchParams: URLSearchParams) {
-		return localObservabilityOverview(this, searchParams);
-	}
-
-	localTrajectoryReplay(detail: JsonRecord, model?: string | null) {
-		return localTrajectoryReplay(this, detail, model);
-	}
-
-	localTrajectoryPromotion(detail: JsonRecord) {
-		return localTrajectoryPromotion(this, detail);
-	}
-
 	adminConfigResponse(): FocusAgentAdminConfig {
 		return adminConfigResponse(this);
-	}
-
-	providerMatchesModelPrefix(
-		provider: FocusAgentAdminConfig["models"]["providers"][number],
-		modelProviderPrefix: string,
-	): boolean {
-		return providerMatchesModelPrefix(this, provider, modelProviderPrefix);
 	}
 
 	providerConfigForModel(selectedModel: string): {
@@ -453,90 +296,11 @@ export class LocalFocusAgentRuntime {
 		return modelProviderLabel(this, selectedModel);
 	}
 
-	chatMessages(
-		thread: ThreadStateResponse,
-		webSearchResult?: LocalWebSearchResult | null,
-		webFetchResult?: LocalWebFetchResult | null,
-		localToolExecutions: LocalToolExecution[] = [],
-	): ChatCompletionMessage[] {
-		return chatMessages(
-			this,
-			thread,
-			webSearchResult,
-			webFetchResult,
-			localToolExecutions,
-		);
-	}
-
 	localAppToolPlan(
 		thread: ThreadStateResponse,
 		message: string,
 	): Array<{ name: string; args: Record<string, unknown> }> {
 		return localAppToolPlan(this, thread, message);
-	}
-
-	localArtifactIdFromMessage(message: string): string | null {
-		return localArtifactIdFromMessage(this, message);
-	}
-
-	localMemoryIdFromMessage(message: string): string | null {
-		return localMemoryIdFromMessage(this, message);
-	}
-
-	localArtifactsForThread(thread: ThreadStateResponse): LocalArtifact[] {
-		return localArtifactsForThread(this, thread);
-	}
-
-	localSkillPayload(skill: LocalSkill): Record<string, unknown> {
-		return localSkillPayload(this, skill);
-	}
-
-	workspaceFiles(): Record<string, string> {
-		return workspaceFiles(this);
-	}
-
-	workspaceBaseFiles(): Record<string, string> {
-		return workspaceBaseFiles(this);
-	}
-
-	normalizeWorkspacePath(value: unknown): string | null {
-		return normalizeWorkspacePath(this, value);
-	}
-
-	localWorkspacePathFromMessage(message: string): string | null {
-		return localWorkspacePathFromMessage(this, message);
-	}
-
-	localPatchFromMessage(message: string): string {
-		return localPatchFromMessage(this, message);
-	}
-
-	localCommandFromMessage(message: string): string[] {
-		return localCommandFromMessage(this, message);
-	}
-
-	workspaceFileEntries(pathValue: unknown = ".") {
-		return workspaceFileEntries(this, pathValue);
-	}
-
-	languageForPath(path: string): string {
-		return languageForPath(this, path);
-	}
-
-	fileDiff(path: string, before = "", after = ""): string {
-		return fileDiff(this, path, before, after);
-	}
-
-	workspaceDiff(pathspec?: unknown): string {
-		return workspaceDiff(this, pathspec);
-	}
-
-	workspaceStatusEntries(): string[] {
-		return workspaceStatusEntries(this);
-	}
-
-	applyPatchToWorkspace(patch: string): string[] {
-		return applyPatchToWorkspace(this, patch);
 	}
 
 	executeLocalAppTool(
@@ -545,81 +309,6 @@ export class LocalFocusAgentRuntime {
 		args: Record<string, unknown>,
 	): LocalToolExecution {
 		return executeLocalAppTool(this, thread, name, args);
-	}
-
-	threadMessagesForProvider(
-		thread: ThreadStateResponse,
-	): ChatCompletionMessage[] {
-		return threadMessagesForProvider(this, thread);
-	}
-
-	async handleV1(
-		method: string,
-		segments: string[],
-		searchParams: URLSearchParams,
-		init?: RequestInit,
-	): Promise<Response> {
-		return handleLocalV1(this, method, segments, searchParams, init);
-	}
-
-	handleAuth(method: string, segments: string[], init?: RequestInit): Response {
-		return handleAuth(this, method, segments, init);
-	}
-
-	handleConversations(
-		method: string,
-		segments: string[],
-		init?: RequestInit,
-	): Response {
-		return handleConversations(this, method, segments, init);
-	}
-
-	handleThreads(
-		method: string,
-		segments: string[],
-		searchParams: URLSearchParams,
-		init?: RequestInit,
-	): Response {
-		return handleThreads(this, method, segments, searchParams, init);
-	}
-
-	handleBranchDecisions(method: string, segments: string[]): Response {
-		return handleBranchDecisions(this, method, segments);
-	}
-
-	handleBranches(
-		method: string,
-		segments: string[],
-		init?: RequestInit,
-	): Response {
-		return handleBranches(this, method, segments, init);
-	}
-
-	handleMemory(
-		method: string,
-		segments: string[],
-		searchParams: URLSearchParams,
-		init?: RequestInit,
-	): Response {
-		return handleMemory(this, method, segments, searchParams, init);
-	}
-
-	handleObservability(
-		method: string,
-		segments: string[],
-		searchParams: URLSearchParams,
-		init?: RequestInit,
-	): Response {
-		return handleObservability(this, method, segments, searchParams, init);
-	}
-
-	handleAgent(
-		method: string,
-		segments: string[],
-		searchParams: URLSearchParams,
-		init?: RequestInit,
-	): Response {
-		return handleAgent(this, method, segments, searchParams, init);
 	}
 
 	async handleAdmin(
@@ -634,27 +323,12 @@ export class LocalFocusAgentRuntime {
 		return errorResponse(403, ANDROID_LOCAL_ADMIN_UNSUPPORTED_MESSAGE);
 	}
 
-	handleAdminUsers(
-		_method: string,
-		_userId: string | undefined,
-		_subresource: string | undefined,
-		_action: string | undefined,
-		_searchParams: URLSearchParams,
-		_init?: RequestInit,
-	): Response {
-		return errorResponse(403, ANDROID_LOCAL_ADMIN_UNSUPPORTED_MESSAGE);
-	}
-
 	async handleAdminConfig(
 		method: string,
 		resource?: string,
 		init?: RequestInit,
 	): Promise<Response> {
 		return handleAdminConfig(this, method, resource, init);
-	}
-
-	handleV2(method: string, segments: string[], init?: RequestInit): Response {
-		return handleV2(this, method, segments, init);
 	}
 
 	streamRun(
@@ -746,28 +420,5 @@ export class LocalFocusAgentRuntime {
 		request: FocusAgentApplyMergeDecisionRequest,
 	): FocusAgentApplyMergeDecisionResponse {
 		return applyMergeDecision(this, thread, request);
-	}
-
-	sessionList(
-		userId: string,
-		searchParams: URLSearchParams = new URLSearchParams(),
-	): FocusAgentSessionListResponse {
-		return sessionList(this, userId, searchParams);
-	}
-
-	userList(searchParams: URLSearchParams): FocusAgentUserListResponse {
-		return userList(this, searchParams);
-	}
-
-	auditEvents(searchParams: URLSearchParams): FocusAgentAuditEventListResponse {
-		return auditEvents(this, searchParams);
-	}
-
-	touchConversation(rootThreadId: string, message: string): void {
-		touchConversation(this, rootThreadId, message);
-	}
-
-	touchAdminConfig(message: string): void {
-		touchAdminConfig(this, message);
 	}
 }

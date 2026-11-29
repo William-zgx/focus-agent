@@ -427,3 +427,33 @@ def test_malformed_or_vacuous_observations_fail_instead_of_raising_or_passing():
     assert "invalid_observation" in malformed["layer_failures"]["write"]
     assert vacuous["passed"] is False
     assert "invalid_observation" in vacuous["layer_failures"]["write"]
+
+
+def test_memory_layer_evaluator_fails_closed_on_unknown_keys_strings_and_empty_markers():
+    base = {
+        "case_id": "invalid-shape",
+        "write": {"records": []},
+        "retrieval": {"selected_memory_ids": []},
+        "use": {"prompt": "", "scoped_prompt": ""},
+    }
+    cases = [
+        {**base, "expected": {"unrecognized_key": ["x"]}},
+        {**base, "expected": {"required_use_markers": "NOT_A_LIST"}},
+        {**base, "expected": {"forgotten_markers": b"BYTES_NOT_A_LIST"}},
+        {**base, "expected": {"forgotten_markers": [""]}},
+        {**base, "expected": {"stale_decision_markers": ["   "]}},
+        {**base, "expected": {"active_record_count": True}},
+        {**base, "expected": {"active_record_count": "not-an-int"}},
+        {**base, "write": {"records": "not-a-list"}, "expected": {"active_record_count": 0}},
+        {**base, "write": {"records": ["not-a-mapping"]}, "expected": {"active_record_count": 0}},
+        {
+            **base,
+            "retrieval": {"selected_memory_ids": "mem-1"},
+            "expected": {"selected_memory_ids": ["mem-1"]},
+        },
+    ]
+
+    for malformed in cases:
+        report = evaluate_memory_layer_observation(malformed)
+        assert report["passed"] is False, malformed
+        assert "invalid_observation" in report["layer_failures"]["write"], malformed

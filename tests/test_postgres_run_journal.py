@@ -15,9 +15,9 @@ def test_postgres_harness_journal_migration_shape():
 
     migration(lambda sql, params=None: executed.append(sql))
 
-    assert SCHEMA_VERSION == 19
-    assert [version for version, _migration in _MIGRATIONS][-2:] == [18, 19]
-    assert migrations[19] is not migration
+    assert SCHEMA_VERSION == 20
+    assert [version for version, _migration in _MIGRATIONS][-2:] == [19, 20]
+    assert migrations[20] is not migration
     combined = " ".join(" ".join(sql.split()) for sql in executed)
     assert "CREATE TABLE IF NOT EXISTS focus_harness_runs" in combined
     assert "CREATE TABLE IF NOT EXISTS focus_harness_run_events" in combined

@@ -14,6 +14,7 @@ import {
 } from "@/features/thread/thread-header-action-labels";
 import { useThreadHeaderCompact } from "@/features/thread/use-thread-header-compact";
 import { useThreadState } from "@/features/thread/use-thread-state";
+import { ThreadBranchActionRetryCancelled } from "@/shared/thread/retry-thread-busy-conflict";
 
 interface ThreadHeaderActionsProps {
 	activeRenameScope?: HeaderRenameScope;
@@ -55,6 +56,7 @@ export function ThreadHeaderActions({
 		isCreatingBranch,
 		setShellStatus,
 		isChineseUi,
+		clearMergeProposalState,
 		markMergeProposalPreparing,
 		markMergeProposalReady,
 		markMergeProposalFailed,
@@ -174,6 +176,12 @@ export function ThreadHeaderActions({
 				markMergeProposalReady(threadId);
 			}
 		} catch (error) {
+			if (error instanceof ThreadBranchActionRetryCancelled) {
+				if (didStartGeneration) {
+					clearMergeProposalState(threadId);
+				}
+				return;
+			}
 			const message =
 				error instanceof Error
 					? error.message
@@ -229,6 +237,20 @@ export function ThreadHeaderActions({
 		try {
 			await renameBranch(threadId, nextName);
 			cancelRenameCurrentBranch();
+		} catch (error) {
+			setShellStatus(
+				{
+					tone: "danger",
+					text:
+						error instanceof Error
+							? error.message
+							: isChineseUi
+								? "重命名分支失败"
+								: "Failed to rename branch",
+					display: "chat-floating",
+				},
+				{ autoClearMs: 3600 },
+			);
 		} finally {
 			setIsWorking(false);
 		}

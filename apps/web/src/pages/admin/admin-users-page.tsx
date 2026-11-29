@@ -71,6 +71,7 @@ export function AdminUsersPage({ selectedUserId }: AdminUsersPageProps = {}) {
 	const listedCount = usersQuery.data?.count ?? users.length;
 	const drawer = selectedUserId ? (
 		<AdminUserDetailDrawer
+			key={selectedUserId}
 			isChineseUi={isChineseUi}
 			userId={selectedUserId}
 			onClose={() => {

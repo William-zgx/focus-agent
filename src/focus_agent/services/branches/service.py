@@ -1,9 +1,9 @@
 from __future__ import annotations
 
 import logging
-import sys
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager
+from typing import Any
 
 from langgraph_sdk import get_sync_client
 
@@ -20,13 +20,11 @@ from ...core.branching import (
     MergeTarget,
     ThreadResolution,
 )
-from ...core.merge_review import (
-    generate_merge_proposal,  # noqa: F401 - compatibility monkeypatch hook
-)
+from ...core.merge_review import generate_merge_proposal
 from ...core.request_context import RequestContext
 from ...core.types import ConversationRecord
 from ...memory import MemoryWriter
-from ...model_registry import create_chat_model as _default_create_chat_model
+from ...model_registry import create_chat_model
 from ...repositories.branch_repository import BranchRepository
 from ..coordination import CoordinationBackend, create_in_memory_coordination_backend
 from ..thread_turn_lease import ThreadTurnLeaseManager
@@ -36,14 +34,6 @@ from .merge import BranchMemoryPromotionMixin, BranchMergeCoordinator
 from .tree import BranchTreeCoordinator
 
 logger = logging.getLogger("focus_agent.branches")
-
-
-def create_chat_model(*args, **kwargs):
-    package = sys.modules.get("focus_agent.services.branches")
-    patched = getattr(package, "create_chat_model", None) if package is not None else None
-    if patched is not None and patched is not create_chat_model:
-        return patched(*args, **kwargs)
-    return _default_create_chat_model(*args, **kwargs)
 
 
 class BranchService(BranchMemoryPromotionMixin, BranchNamingPolicyMixin):
@@ -58,6 +48,7 @@ class BranchService(BranchMemoryPromotionMixin, BranchNamingPolicyMixin):
         store=None,
         memory_writer: MemoryWriter | None = None,
         proposal_generator: Callable[..., MergeProposal] = generate_merge_proposal,
+        model_factory: Callable[..., Any] | None = None,
     ):
         self.settings = settings
         self.graph = graph
@@ -70,7 +61,8 @@ class BranchService(BranchMemoryPromotionMixin, BranchNamingPolicyMixin):
         self.thread_client = (
             get_sync_client(url=settings.langgraph_api_url) if settings.langgraph_api_url else None
         )
-        self.proposal_model = create_chat_model(
+        chat_model_factory = model_factory or create_chat_model
+        self.proposal_model = chat_model_factory(
             settings.helper_model or settings.model,
             temperature=0,
             settings=settings,
@@ -562,4 +554,4 @@ class BranchService(BranchMemoryPromotionMixin, BranchNamingPolicyMixin):
         )
 
 
-__all__ = ["BranchService", "create_chat_model"]
+__all__ = ["BranchService"]

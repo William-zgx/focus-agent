@@ -16,7 +16,7 @@ from focus_agent.runtime.lifecycle import (
     unregister_shutdown_hook,
 )
 from focus_agent.runtime.thread_pool import shutdown_thread_pool
-from focus_agent.services.chat import ChatService
+from focus_agent.services.chat import ChatService, ChatServicePorts
 
 from ..deps import _start_durable_background_worker
 
@@ -28,8 +28,7 @@ async def app_lifespan(app: FastAPI):
     reset_shutdown_state()
     runtime = create_runtime(settings)
     app.state.runtime = runtime
-    app.state.chat_service = ChatService(runtime)
-    register_shutdown_hook(close_async_http_client)
+    app.state.chat_service = None
 
     async def _close_runtime() -> None:
         close_chat_service = getattr(app.state.chat_service, "close", None)
@@ -42,9 +41,11 @@ async def app_lifespan(app: FastAPI):
         close_sync_http_client()
         shutdown_thread_pool()
 
-    register_shutdown_hook(_close_runtime)
-    await _start_durable_background_worker(runtime, app.state.chat_service)
     try:
+        register_shutdown_hook(close_async_http_client)
+        register_shutdown_hook(_close_runtime)
+        app.state.chat_service = ChatService(ChatServicePorts.from_runtime(runtime))
+        await _start_durable_background_worker(runtime, app.state.chat_service)
         yield
     finally:
         try:

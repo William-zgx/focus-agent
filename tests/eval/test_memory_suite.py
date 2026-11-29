@@ -140,7 +140,7 @@ def _patch_memory_runtime(
 ) -> None:
     context_overrides = _context_overrides(case)
 
-    def _build_graph(*, settings, tool_registry):
+    def _build_graph(*, settings, tool_registry, chat_model_factory=None):
         defaults = build_tool_registry(
             settings=settings,
             skill_registry=SkillRegistry.from_settings(settings),
@@ -156,6 +156,7 @@ def _patch_memory_runtime(
             tool_registry=ToolRegistry(tools=(*tool_registry.tools, *memory_tools)),
             memory_retriever=MemoryRetriever(store=store),
             memory_writer=MemoryWriter(store=store),
+            chat_model_factory=chat_model_factory,
         )
 
     def _request_context_factory(

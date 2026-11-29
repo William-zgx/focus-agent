@@ -325,13 +325,15 @@ def test_stale_merge_does_not_recreate_forgotten_memory_with_new_id():
 
     repository = StaleThenForgetRepository()
     service = MemoryService(repository=repository)
-    service.upsert_request(_request("release decision OLD"))
+    first = service.upsert_request(_request("release decision OLD"))
 
     result = service.upsert_request(_request("release decision NEW", importance=0.9))
 
     assert result.status == MemoryWriteDecisionStatus.SKIPPED
     assert result.action == "protected"
-    assert result.memory_id is None
+    assert result.memory_id == first.memory_id
+    assert list(repository.records) == [first.memory_id]
+    assert repository.records[first.memory_id].status == MemoryStatus.FORGOTTEN
 
 
 def test_worker_stale_result_raises_for_durable_retry():
@@ -372,3 +374,217 @@ def test_cleanup_attempts_both_backends_before_raising():
         )
 
     assert repository.deleted_embedding_ids == ["memory-late-embedding"]
+
+
+def test_worker_fingerprint_drift_raises_stale_error_instead_of_silent_success():
+    repository = _EmbeddingStatusRepository()
+    record = MemoryRecord(
+        memory_id="memory-drift-worker",
+        kind=MemoryKind.PROJECT_FACT,
+        scope=MemoryScope.PROJECT,
+        visibility=MemoryVisibility.SHARED,
+        namespace=project_memory_namespace("project-1"),
+        content="release decision OLD",
+        summary="release decision OLD",
+        semantic_key="release-decision",
+        fingerprint="fp-old",
+    )
+    repository.upsert_record(record)
+
+    class DriftDuringEmbedding:
+        provider = type("Provider", (), {"model_id": "test-embedding"})()
+
+        def ensure_embedding(self, _record):
+            repository.records[record.memory_id] = record.model_copy(
+                update={
+                    "content": "release decision NEW",
+                    "summary": "release decision NEW",
+                    "fingerprint": "fp-new",
+                }
+            )
+            return {"status": "written"}
+
+    worker = MemoryEmbeddingWorker(
+        repository=repository,
+        embedding_service=DriftDuringEmbedding(),
+    )
+
+    with pytest.raises(MemoryRecordStaleError):
+        worker.process_payload(memory_id=record.memory_id, namespace=record.namespace)
+
+    assert repository.records[record.memory_id].embedding_status == "pending"
+    assert repository.deleted_embedding_ids == []
+
+
+def test_worker_cleanup_error_does_not_mask_final_failure_audit_event():
+    repository = _EmbeddingStatusRepository()
+    record = MemoryRecord(
+        memory_id="memory-cleanup-error-audit",
+        kind=MemoryKind.PROJECT_FACT,
+        scope=MemoryScope.PROJECT,
+        visibility=MemoryVisibility.SHARED,
+        namespace=project_memory_namespace("project-1"),
+        content="release decision OLD",
+        summary="release decision OLD",
+        semantic_key="release-decision",
+    )
+    repository.upsert_record(record)
+
+    class CleanupFailingEmbedding:
+        provider = type("Provider", (), {"model_id": "test-embedding"})()
+
+        def ensure_embedding(self, _record):
+            raise MemoryEmbeddingCleanupError("retrieval index down")
+
+    worker = MemoryEmbeddingWorker(
+        repository=repository,
+        embedding_service=CleanupFailingEmbedding(),
+    )
+
+    with pytest.raises(MemoryEmbeddingCleanupError):
+        worker.process_payload(
+            memory_id=record.memory_id,
+            namespace=record.namespace,
+            attempt=3,
+            max_attempts=3,
+        )
+
+    assert any(event.action == "embedding_failed" for event in repository.audit_events)
+
+
+def test_unique_violation_exhaustion_on_insert_and_update_returns_conflict_decision():
+    class AlwaysUniqueViolationInsert(_FakeMemoryRepository):
+        def upsert_record(self, _record):
+            raise UniqueViolation
+
+    insert_repo = AlwaysUniqueViolationInsert()
+    insert_service = MemoryService(repository=insert_repo)
+    insert_result = insert_service.upsert_request(_request("release decision NEW"))
+    assert insert_result.status == MemoryWriteDecisionStatus.CONFLICT
+    assert insert_result.action == "unique_violation"
+    assert insert_result.reason == "unique_violation"
+
+    class AlwaysUniqueViolationUpdate(_FakeMemoryRepository):
+        def update_record_if_current(self, _record, *, expected_updated_at):
+            del expected_updated_at
+            raise UniqueViolation
+
+    update_repo = AlwaysUniqueViolationUpdate()
+    update_service = MemoryService(repository=update_repo)
+    first = update_service.upsert_request(_request("release decision OLD"))
+    update_result = update_service.upsert_request(_request("release decision NEW", importance=0.9))
+    assert update_result.status == MemoryWriteDecisionStatus.CONFLICT
+    assert update_result.action == "unique_violation"
+    assert update_result.reason == "unique_violation"
+    assert update_result.memory_id == first.memory_id
+
+
+def test_concurrent_derived_semantic_key_change_is_not_mistaken_for_protected():
+    class SemanticKeyMutatingRepository(_FakeMemoryRepository):
+        def __init__(self) -> None:
+            super().__init__()
+            self.mutated = False
+
+        def update_record_if_current(self, record, *, expected_updated_at):
+            if not self.mutated:
+                self.mutated = True
+                current = self.records[record.memory_id]
+                self.records[record.memory_id] = current.model_copy(
+                    update={
+                        "semantic_key": "mutated-concurrently",
+                        "fingerprint": "fp-mutated-concurrently",
+                    }
+                )
+                return MemoryMutationResult.STALE
+            return super().update_record_if_current(
+                record,
+                expected_updated_at=expected_updated_at,
+            )
+
+    repository = SemanticKeyMutatingRepository()
+    service = MemoryService(repository=repository)
+    initial = service.upsert_request(_request("release decision OLD"))
+
+    result = service.upsert_request(_request("release decision NEW", importance=0.9))
+
+    assert result.status == MemoryWriteDecisionStatus.ACCEPTED
+    assert result.action == "written"
+    assert result.memory_id != initial.memory_id
+    assert len(repository.records) == 2
+
+
+def test_ensure_embedding_deletes_retrieval_doc_when_record_forgotten_or_drifted_after_upsert():
+    class MutatingOnUpsertIndex(InMemoryRetrievalIndex):
+        def __init__(self, on_upsert) -> None:
+            super().__init__()
+            self._on_upsert = on_upsert
+
+        def upsert(self, document):
+            super().upsert(document)
+            self._on_upsert()
+
+    class WritableRepo(_EmbeddingStatusRepository):
+        def upsert_memory_embedding(self, memory_id, **_kwargs):
+            return memory_id
+
+    # Case 1: forgotten between embedding upsert and retrieval index verification
+    repo_forgotten = WritableRepo()
+    rec_forgotten = MemoryRecord(
+        memory_id="mem-post-upsert-forgotten",
+        kind=MemoryKind.PROJECT_FACT,
+        scope=MemoryScope.PROJECT,
+        visibility=MemoryVisibility.SHARED,
+        namespace=project_memory_namespace("project-1"),
+        content="release decision SECRET",
+        summary="release decision SECRET",
+        semantic_key="release-decision",
+    )
+    repo_forgotten.upsert_record(rec_forgotten)
+    index_forgotten = MutatingOnUpsertIndex(
+        lambda: repo_forgotten.forget_record(memory_id=rec_forgotten.memory_id)
+    )
+    svc_forgotten = MemoryEmbeddingService(
+        repository=repo_forgotten,
+        provider=DeterministicTestEmbeddingProvider(dimensions=3),
+        retrieval_index=index_forgotten,
+    )
+    res_forgotten = svc_forgotten.ensure_embedding(rec_forgotten)
+    assert res_forgotten["status"] == "rejected"
+    assert repo_forgotten.deleted_embedding_ids == [rec_forgotten.memory_id]
+    assert (
+        index_forgotten.search(collection="focus_memory", query="SECRET", limit=5, filters={}) == []
+    )
+
+    # Case 2: drifted fingerprint between embedding upsert and retrieval index verification
+    repo_drifted = WritableRepo()
+    rec_drifted = MemoryRecord(
+        memory_id="mem-post-upsert-drifted",
+        kind=MemoryKind.PROJECT_FACT,
+        scope=MemoryScope.PROJECT,
+        visibility=MemoryVisibility.SHARED,
+        namespace=project_memory_namespace("project-1"),
+        content="release decision V1",
+        summary="release decision V1",
+        semantic_key="release-decision",
+        fingerprint="fp-v1",
+    )
+    repo_drifted.upsert_record(rec_drifted)
+    index_drifted = MutatingOnUpsertIndex(
+        lambda: repo_drifted.upsert_record(
+            rec_drifted.model_copy(
+                update={
+                    "content": "release decision V2",
+                    "summary": "release decision V2",
+                    "fingerprint": "fp-v2",
+                }
+            )
+        )
+    )
+    svc_drifted = MemoryEmbeddingService(
+        repository=repo_drifted,
+        provider=DeterministicTestEmbeddingProvider(dimensions=3),
+        retrieval_index=index_drifted,
+    )
+    res_drifted = svc_drifted.ensure_embedding(rec_drifted)
+    assert res_drifted["status"] == "stale"
+    assert index_drifted.search(collection="focus_memory", query="V1", limit=5, filters={}) == []

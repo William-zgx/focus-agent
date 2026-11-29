@@ -334,17 +334,12 @@ class InMemoryRunJournal:
         return _trajectory_summary(await self.snapshot(run_id))
 
 
-from .run_journal_bridge import JournaledStreamBridge as JournaledStreamBridge  # noqa: E402
-from .sqlite_run_journal import SQLiteRunJournal as SQLiteRunJournal  # noqa: E402
-
 __all__ = [
     "InMemoryRunJournal",
     "JournalEvent",
     "JournalRun",
     "JournalToolEvent",
-    "JournaledStreamBridge",
     "RunJournal",
-    "SQLiteRunJournal",
     "TOOL_EVENT_NAMES",
     "trajectory_summary_from_snapshot",
 ]

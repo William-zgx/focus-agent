@@ -3,10 +3,10 @@ from __future__ import annotations
 import os
 import re
 import tomllib
-from collections.abc import Callable, MutableMapping
+from collections.abc import MutableMapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, TypeVar
+from typing import Any
 
 from ..core.coercion import optional_str
 from .catalog_config_types import (
@@ -49,35 +49,23 @@ from .catalog_config_types import (
     WriteTextArtifactToolConfig,
 )
 from .catalog_toml_helpers import _load_string_mapping, load_tool_governance_configs
-from .common import _split_csv
 from .env import parse_bool
+from .tool_catalog_specs import (
+    _PRODUCTIVITY_TOOL_FACTORIES,
+    _TOOL_CATALOG_RESERVED_KEYS,
+    _TOOL_CATALOG_SPECS,
+    ToolCatalogSectionSpec,
+    _copy_toml_mapping,
+    _load_basic_tool_config,
+    _load_tool_metadata_overlays,
+    _split_listish,
+    _tool_enabled,
+)
 
 DEFAULT_MODEL_CATALOG_DOC = ".focus_agent/models.toml"
 DEFAULT_TOOL_CATALOG_DOC = ".focus_agent/tools.toml"
-_ToolConfigT = TypeVar("_ToolConfigT")
 _PROVIDER_ID_PATTERN = re.compile(r"^[a-z][a-z0-9_-]*$")
 _MODEL_PROTOCOLS = frozenset({"chat", "system_one"})
-_TOOL_METADATA_OVERLAY_KEYS = frozenset(
-    {
-        "allowed_roles",
-        "cache_scope",
-        "cacheable",
-        "defer_loading",
-        "fallback_group",
-        "intent_policies",
-        "intent_tags",
-        "max_observation_chars",
-        "parallel_safe",
-        "requires_approval",
-        "requires_network",
-        "requires_workspace_write",
-        "risk_level",
-        "side_effect",
-        "side_effect_kind",
-        "timeout_seconds",
-        "toolset",
-    }
-)
 _TOOL_PROVIDER_CONFIG_KEYS = frozenset({"id", "enabled", "order", "metadata", "overrides"})
 _MCP_SERVER_NAME_PATTERN = re.compile(r"^[a-z0-9_]+$")
 _MCP_TRANSPORTS = frozenset({"stdio", "streamable_http"})
@@ -85,35 +73,10 @@ _MCP_SERVER_CONFIG_KEYS = frozenset(
     "name transport command args env env_from url headers_from_env enabled "
     "allowed_tools requires_approval defer_loading timeout_seconds".split()
 )
-_TOOL_CATALOG_RESERVED_KEYS = frozenset({"providers", "mcp_servers", "permissions", "hooks"})
 
 
 class ModelCatalogValidationError(ValueError):
     """Raised when model catalog configuration is malformed or ambiguous."""
-
-
-def _split_listish(value: object) -> tuple[str, ...]:
-    if value is None:
-        return ()
-    if isinstance(value, str):
-        return _split_csv(value)
-    if isinstance(value, (list, tuple)):
-        return tuple(str(item).strip() for item in value if str(item).strip())
-    return ()
-
-
-def _copy_toml_value(value: object) -> object:
-    if isinstance(value, dict):
-        return {str(key): _copy_toml_value(nested) for key, nested in value.items()}
-    if isinstance(value, list):
-        return [_copy_toml_value(item) for item in value]
-    return value
-
-
-def _copy_toml_mapping(value: object) -> dict[str, object]:
-    if not isinstance(value, dict):
-        return {}
-    return {str(key): _copy_toml_value(nested) for key, nested in value.items()}
 
 
 def _catalog_error(source: str, detail: str) -> ModelCatalogValidationError:
@@ -142,15 +105,6 @@ def _validate_provider_id(provider_id: str, *, source: str, location: str) -> No
             source,
             f"{location}.id must match {_PROVIDER_ID_PATTERN.pattern!r}; got {provider_id!r}.",
         )
-
-
-def _normalize_provider_id(raw: object, *, source: str, location: str) -> str:
-    provider_id = optional_str(raw)
-    if provider_id is None:
-        raise _catalog_error(source, f"{location}.id is required.")
-    provider_id = provider_id.lower()
-    _validate_provider_id(provider_id, source=source, location=location)
-    return provider_id
 
 
 def _validate_provider_aliases(
@@ -182,52 +136,6 @@ def _validate_provider_aliases(
                 )
             alias_owner[alias] = provider.id
     return alias_owner
-
-
-def _tool_enabled(raw: object, default: bool = True) -> bool:
-    coerced = parse_bool(raw)
-    return default if coerced is None else coerced
-
-
-def _tool_label(raw: object, default: str) -> str:
-    return optional_str(raw) or default
-
-
-def _tool_description(raw: object, default: str) -> str:
-    return optional_str(raw) or default
-
-
-def _load_basic_tool_config(
-    raw_section: object,
-    defaults: _ToolConfigT,
-    *,
-    int_fields: tuple[str, ...] = (),
-    optional_string_fields: tuple[str, ...] = (),
-    tuple_fields: tuple[str, ...] = (),
-) -> _ToolConfigT:
-    if not isinstance(raw_section, dict):
-        return defaults
-
-    values: dict[str, object] = {}
-    for field_name in defaults.__dataclass_fields__:
-        default_value = getattr(defaults, field_name)
-        raw_value = raw_section.get(field_name)
-        if field_name == "enabled":
-            values[field_name] = _tool_enabled(raw_value, default_value)
-        elif field_name == "label":
-            values[field_name] = _tool_label(raw_value, default_value)
-        elif field_name == "description":
-            values[field_name] = _tool_description(raw_value, default_value)
-        elif field_name in int_fields:
-            values[field_name] = int(raw_section.get(field_name, default_value))
-        elif field_name in optional_string_fields:
-            values[field_name] = optional_str(raw_value) or default_value
-        elif field_name in tuple_fields:
-            values[field_name] = _split_listish(raw_value) or default_value
-        else:
-            values[field_name] = default_value
-
-    return type(defaults)(**values)
 
 
 @dataclass(frozen=True, slots=True)
@@ -279,46 +187,25 @@ class ToolCatalogConfig:
         default_factory=SkillsRefreshIndexToolConfig
     )
     notes_create: ProductivityToolConfig = field(
-        default_factory=lambda: ProductivityToolConfig(
-            label="Create Note",
-            description="Create a personal note owned by the current user.",
-        )
+        default_factory=_PRODUCTIVITY_TOOL_FACTORIES["notes_create"]
     )
     notes_search: ProductivityToolConfig = field(
-        default_factory=lambda: ProductivityToolConfig(
-            label="Search Notes",
-            description="Search personal notes owned by the current user.",
-        )
+        default_factory=_PRODUCTIVITY_TOOL_FACTORIES["notes_search"]
     )
     notes_update: ProductivityToolConfig = field(
-        default_factory=lambda: ProductivityToolConfig(
-            label="Update Note",
-            description="Update a personal note owned by the current user.",
-        )
+        default_factory=_PRODUCTIVITY_TOOL_FACTORIES["notes_update"]
     )
     tasks_create: ProductivityToolConfig = field(
-        default_factory=lambda: ProductivityToolConfig(
-            label="Create Task",
-            description="Create a personal task owned by the current user.",
-        )
+        default_factory=_PRODUCTIVITY_TOOL_FACTORIES["tasks_create"]
     )
     tasks_list: ProductivityToolConfig = field(
-        default_factory=lambda: ProductivityToolConfig(
-            label="List Tasks",
-            description="List personal tasks owned by the current user.",
-        )
+        default_factory=_PRODUCTIVITY_TOOL_FACTORIES["tasks_list"]
     )
     tasks_update: ProductivityToolConfig = field(
-        default_factory=lambda: ProductivityToolConfig(
-            label="Update Task",
-            description="Update a personal task owned by the current user.",
-        )
+        default_factory=_PRODUCTIVITY_TOOL_FACTORIES["tasks_update"]
     )
     productivity_capture: ProductivityToolConfig = field(
-        default_factory=lambda: ProductivityToolConfig(
-            label="Capture Productivity Item",
-            description="Capture a chat or review payload as an explicit note or task.",
-        )
+        default_factory=_PRODUCTIVITY_TOOL_FACTORIES["productivity_capture"]
     )
     web_search: WebSearchConfig = field(default_factory=WebSearchConfig)
     section_order: tuple[str, ...] = ()
@@ -376,114 +263,14 @@ class ToolCatalogConfig:
         return provider.overrides if provider is not None else ()
 
 
-@dataclass(frozen=True, slots=True)
-class ToolCatalogSectionSpec:
-    defaults_factory: Callable[[], Any]
-    int_fields: tuple[str, ...] = ()
-    optional_string_fields: tuple[str, ...] = ()
-    tuple_fields: tuple[str, ...] = ()
-
-
-_TOOL_CATALOG_SPECS: dict[str, ToolCatalogSectionSpec] = {
-    "current_utc_time": ToolCatalogSectionSpec(CurrentUtcTimeToolConfig),
-    "write_text_artifact": ToolCatalogSectionSpec(WriteTextArtifactToolConfig),
-    "artifact_list": ToolCatalogSectionSpec(
-        ArtifactListToolConfig,
-        int_fields=("default_max_results", "max_results_cap"),
-    ),
-    "artifact_read": ToolCatalogSectionSpec(
-        ArtifactReadToolConfig,
-        int_fields=("max_chars",),
-    ),
-    "artifact_update": ToolCatalogSectionSpec(ArtifactUpdateToolConfig),
-    "artifact_search": ToolCatalogSectionSpec(
-        ArtifactSearchToolConfig,
-        int_fields=("default_limit", "max_limit"),
-    ),
-    "list_files": ToolCatalogSectionSpec(
-        ListFilesToolConfig,
-        int_fields=("default_max_results", "max_results_cap"),
-    ),
-    "workspace_tree": ToolCatalogSectionSpec(
-        WorkspaceTreeToolConfig,
-        int_fields=(
-            "default_max_depth",
-            "max_depth_cap",
-            "default_max_entries",
-            "max_entries_cap",
-        ),
-    ),
-    "read_file": ToolCatalogSectionSpec(
-        ReadFileToolConfig,
-        int_fields=("default_end_line", "max_lines", "max_chars"),
-    ),
-    "search_code": ToolCatalogSectionSpec(
-        SearchCodeToolConfig,
-        int_fields=("default_max_results", "max_results_cap"),
-    ),
-    "workspace_search": ToolCatalogSectionSpec(
-        WorkspaceSearchToolConfig,
-        int_fields=("default_limit", "max_limit"),
-    ),
-    "codebase_stats": ToolCatalogSectionSpec(
-        CodebaseStatsToolConfig,
-        int_fields=("default_max_files", "max_files_cap"),
-    ),
-    "apply_patch": ToolCatalogSectionSpec(
-        ApplyPatchToolConfig,
-        int_fields=("max_patch_bytes",),
-    ),
-    "run_workspace_command": ToolCatalogSectionSpec(
-        RunWorkspaceCommandToolConfig,
-        int_fields=("default_timeout_seconds", "max_timeout_seconds", "max_output_chars"),
-        tuple_fields=("allowed_commands",),
-    ),
-    "git_status": ToolCatalogSectionSpec(GitStatusToolConfig),
-    "git_diff": ToolCatalogSectionSpec(
-        GitDiffToolConfig,
-        int_fields=("default_context_lines", "max_context_lines", "max_diff_chars"),
-    ),
-    "git_log": ToolCatalogSectionSpec(
-        GitLogToolConfig,
-        int_fields=("default_limit", "max_limit"),
-    ),
-    "web_fetch": ToolCatalogSectionSpec(
-        WebFetchToolConfig,
-        int_fields=("default_max_chars", "max_chars_cap"),
-        tuple_fields=("blocked_domains", "allowed_domains"),
-    ),
-    "memory_save": ToolCatalogSectionSpec(MemorySaveToolConfig),
-    "memory_search": ToolCatalogSectionSpec(
-        MemorySearchToolConfig,
-        int_fields=("default_limit", "max_limit"),
-    ),
-    "memory_forget": ToolCatalogSectionSpec(MemoryForgetToolConfig),
-    "conversation_summary": ToolCatalogSectionSpec(
-        ConversationSummaryToolConfig,
-        int_fields=("default_recent_messages", "max_recent_messages"),
-    ),
-    "ask_user_question": ToolCatalogSectionSpec(AskUserQuestionToolConfig),
-    "skills_list": ToolCatalogSectionSpec(SkillsListToolConfig),
-    "skill_view": ToolCatalogSectionSpec(SkillViewToolConfig),
-    "skill_sources": ToolCatalogSectionSpec(SkillSourcesToolConfig),
-    "skills_search": ToolCatalogSectionSpec(
-        SkillsSearchToolConfig,
-        int_fields=("default_limit", "max_limit_cap"),
-    ),
-    "skill_install": ToolCatalogSectionSpec(SkillInstallToolConfig),
-    "skills_refresh_index": ToolCatalogSectionSpec(SkillsRefreshIndexToolConfig),
-    "notes_create": ToolCatalogSectionSpec(ProductivityToolConfig),
-    "notes_search": ToolCatalogSectionSpec(ProductivityToolConfig),
-    "notes_update": ToolCatalogSectionSpec(ProductivityToolConfig),
-    "tasks_create": ToolCatalogSectionSpec(ProductivityToolConfig),
-    "tasks_list": ToolCatalogSectionSpec(ProductivityToolConfig),
-    "tasks_update": ToolCatalogSectionSpec(ProductivityToolConfig),
-    "productivity_capture": ToolCatalogSectionSpec(ProductivityToolConfig),
-    "web_search": ToolCatalogSectionSpec(
-        WebSearchConfig,
-        optional_string_fields=("provider", "fallback_provider", "api_key_env", "api_key_default"),
-    ),
-}
+def _load_tool_section(raw_section: object, spec: ToolCatalogSectionSpec) -> Any:
+    return _load_basic_tool_config(
+        raw_section,
+        spec.defaults_factory(),
+        int_fields=spec.int_fields,
+        optional_string_fields=spec.optional_string_fields,
+        tuple_fields=spec.tuple_fields,
+    )
 
 
 def load_model_catalog_document(
@@ -618,13 +405,7 @@ def load_tool_catalog_document(
         )
     )
     loaded_sections = {
-        section_name: _load_basic_tool_config(
-            raw.get(section_name),
-            spec.defaults_factory(),
-            int_fields=spec.int_fields,
-            optional_string_fields=spec.optional_string_fields,
-            tuple_fields=spec.tuple_fields,
-        )
+        section_name: _load_tool_section(raw.get(section_name), spec)
         for section_name, spec in _TOOL_CATALOG_SPECS.items()
     }
     return ToolCatalogConfig(
@@ -636,30 +417,6 @@ def load_tool_catalog_document(
         **load_tool_governance_configs(raw, source=str(resolved), error=_catalog_error),
         **loaded_sections,
     )
-
-
-def _load_tool_metadata_overlays(raw: dict[str, object]) -> dict[str, dict[str, object]]:
-    overlays: dict[str, dict[str, object]] = {}
-    for section_name, raw_section in raw.items():
-        if section_name in _TOOL_CATALOG_RESERVED_KEYS:
-            continue
-        if not isinstance(raw_section, dict):
-            continue
-        overlay: dict[str, object] = {}
-        metadata = raw_section.get("metadata")
-        if isinstance(metadata, dict):
-            overlay.update(_copy_toml_mapping(metadata))
-        for key in _TOOL_METADATA_OVERLAY_KEYS:
-            if key in raw_section:
-                overlay[key] = _copy_toml_value(raw_section[key])
-        if section_name not in _TOOL_CATALOG_SPECS:
-            for key, value in raw_section.items():
-                if key == "metadata":
-                    continue
-                overlay.setdefault(str(key), _copy_toml_value(value))
-        if overlay:
-            overlays[str(section_name)] = overlay
-    return overlays
 
 
 def _load_tool_provider_configs(
@@ -691,7 +448,11 @@ def _load_tool_provider_configs(
             unknown = ", ".join(sorted(str(key) for key in unknown_keys))
             raise _catalog_error(source, f"{location} has unsupported keys: {unknown}.")
 
-        provider_id = _normalize_provider_id(item.get("id"), source=source, location=location)
+        provider_id = optional_str(item.get("id"))
+        if provider_id is None:
+            raise _catalog_error(source, f"{location}.id is required.")
+        provider_id = provider_id.lower()
+        _validate_provider_id(provider_id, source=source, location=location)
         if provider_id in seen_provider_ids:
             raise _catalog_error(source, f"{location}.id duplicates {provider_id!r}.")
         seen_provider_ids.add(provider_id)

@@ -5,7 +5,7 @@ import type {
 	FocusAgentTrajectoryReplayResponse,
 	FocusAgentTrajectoryTurnDetail,
 } from "@focus-agent/web-sdk";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { useFocusAgent } from "@/shared/sdk/focus-agent-provider";
 import {
@@ -50,9 +50,18 @@ export function useTrajectoryActionPanelState({
 	const [expandedPromotionDetails, setExpandedPromotionDetails] =
 		useState(false);
 	const [expandedBatchDetails, setExpandedBatchDetails] = useState(false);
+	const requestEpochRef = useRef(0);
+
+	useEffect(() => {
+		return () => {
+			requestEpochRef.current += 1;
+		};
+	}, []);
 
 	useEffect(() => {
 		if (singleResultTurnId === selectedTurnId) return;
+		requestEpochRef.current += 1;
+		setRunningAction(null);
 		setSingleResultTurnId(selectedTurnId);
 		setReplayResult(null);
 		setPromotionResult(null);
@@ -63,6 +72,8 @@ export function useTrajectoryActionPanelState({
 
 	useEffect(() => {
 		if (batchResultTurnIdsKey === batchTurnIdsKey) return;
+		requestEpochRef.current += 1;
+		setRunningAction(null);
 		setBatchResultTurnIdsKey(batchTurnIdsKey);
 		setBatchReplayResult(null);
 		setBatchPromotionResult(null);
@@ -79,52 +90,66 @@ export function useTrajectoryActionPanelState({
 
 	async function handleReplay() {
 		if (!selected) return;
+		const requestEpoch = ++requestEpochRef.current;
+		const targetTurnId = selected.id;
 		setRunningAction("replay");
 		setError(null);
 		try {
 			const result = await client.replayTrajectoryTurn(
-				selected.id,
+				targetTurnId,
 				getActionRequest(),
 			);
-			setSingleResultTurnId(selected.id);
+			if (requestEpochRef.current !== requestEpoch) return;
+			setSingleResultTurnId(targetTurnId);
 			setReplayResult(result);
 			setExpandedReplayDetails(false);
 		} catch (nextError) {
+			if (requestEpochRef.current !== requestEpoch) return;
 			setError(
 				nextError instanceof Error
 					? nextError.message
 					: "Failed to replay trajectory turn.",
 			);
 		} finally {
-			setRunningAction(null);
+			if (requestEpochRef.current === requestEpoch) {
+				setRunningAction(null);
+			}
 		}
 	}
 
 	async function handlePromote() {
 		if (!selected) return;
+		const requestEpoch = ++requestEpochRef.current;
+		const targetTurnId = selected.id;
 		setRunningAction("promote");
 		setError(null);
 		try {
 			const result = await client.promoteTrajectoryTurn(
-				selected.id,
+				targetTurnId,
 				getActionRequest(),
 			);
-			setSingleResultTurnId(selected.id);
+			if (requestEpochRef.current !== requestEpoch) return;
+			setSingleResultTurnId(targetTurnId);
 			setPromotionResult(result);
 			setExpandedPromotionDetails(false);
 		} catch (nextError) {
+			if (requestEpochRef.current !== requestEpoch) return;
 			setError(
 				nextError instanceof Error
 					? nextError.message
 					: "Failed to promote trajectory turn.",
 			);
 		} finally {
-			setRunningAction(null);
+			if (requestEpochRef.current === requestEpoch) {
+				setRunningAction(null);
+			}
 		}
 	}
 
 	async function handleBatchReplayCompare() {
 		if (!hasBatchSelection) return;
+		const requestEpoch = ++requestEpochRef.current;
+		const targetBatchKey = batchTurnIdsKey;
 		setRunningAction("batchReplay");
 		setError(null);
 		try {
@@ -132,23 +157,29 @@ export function useTrajectoryActionPanelState({
 				turn_ids: batchTurnIds,
 				...getActionRequest(),
 			});
-			setBatchResultTurnIdsKey(batchTurnIdsKey);
+			if (requestEpochRef.current !== requestEpoch) return;
+			setBatchResultTurnIdsKey(targetBatchKey);
 			setBatchReplayResult(result);
 			setBatchPromotionResult(null);
 			setExpandedBatchDetails(false);
 		} catch (nextError) {
+			if (requestEpochRef.current !== requestEpoch) return;
 			setError(
 				nextError instanceof Error
 					? nextError.message
 					: "Failed to compare trajectory turns.",
 			);
 		} finally {
-			setRunningAction(null);
+			if (requestEpochRef.current === requestEpoch) {
+				setRunningAction(null);
+			}
 		}
 	}
 
 	async function handleBatchPromotePreview() {
 		if (!hasBatchSelection) return;
+		const requestEpoch = ++requestEpochRef.current;
+		const targetBatchKey = batchTurnIdsKey;
 		setRunningAction("batchPromote");
 		setError(null);
 		try {
@@ -156,18 +187,22 @@ export function useTrajectoryActionPanelState({
 				turn_ids: batchTurnIds,
 				...getActionRequest(),
 			});
-			setBatchResultTurnIdsKey(batchTurnIdsKey);
+			if (requestEpochRef.current !== requestEpoch) return;
+			setBatchResultTurnIdsKey(targetBatchKey);
 			setBatchPromotionResult(result);
 			setBatchReplayResult(null);
 			setExpandedBatchDetails(false);
 		} catch (nextError) {
+			if (requestEpochRef.current !== requestEpoch) return;
 			setError(
 				nextError instanceof Error
 					? nextError.message
 					: "Failed to preview trajectory promotion batch.",
 			);
 		} finally {
-			setRunningAction(null);
+			if (requestEpochRef.current === requestEpoch) {
+				setRunningAction(null);
+			}
 		}
 	}
 

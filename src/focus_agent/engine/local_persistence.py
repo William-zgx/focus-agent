@@ -16,7 +16,6 @@ from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.store.base import PutOp
 from langgraph.store.memory import InMemoryStore
 
-from .local_persistence_store import PersistentSQLiteStore as PersistentSQLiteStore
 from .local_persistence_store import (
     _flush_open_persistence_for_path,
     _focus_agent_checkpoint_serde,

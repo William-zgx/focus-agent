@@ -29,93 +29,109 @@ function isMobileShellViewport() {
 	return globalThis.window?.matchMedia(MOBILE_SHELL_QUERY).matches ?? false;
 }
 
+function readStorage(read: () => string | null): string | null {
+	try {
+		if (typeof window === "undefined") return null;
+		return read();
+	} catch {
+		return null;
+	}
+}
+
+function writeStorage(key: string, value: string) {
+	try {
+		if (typeof window === "undefined") return;
+		window.localStorage.setItem(key, value);
+	} catch {
+		// Preferences remain active in memory when localStorage is unavailable.
+	}
+}
+
+function readStoredLanguagePreference(): LanguagePreference {
+	if (typeof window === "undefined") return DEFAULT_LANGUAGE_PREFERENCE;
+	const urlLanguage = new URLSearchParams(window.location.search).get("lang");
+	const savedLanguage =
+		urlLanguage === "en" || urlLanguage === "zh"
+			? urlLanguage
+			: readStorage(() => window.localStorage.getItem(LANGUAGE_KEY));
+	return savedLanguage === "en" || savedLanguage === "zh"
+		? savedLanguage
+		: DEFAULT_LANGUAGE_PREFERENCE;
+}
+
+function readStoredThemePreference(): ThemePreference {
+	const savedTheme = readStorage(() => window.localStorage.getItem(THEME_KEY));
+	return savedTheme === "system" ||
+		savedTheme === "light" ||
+		savedTheme === "dark"
+		? savedTheme
+		: DEFAULT_THEME_PREFERENCE;
+}
+
+function readStoredColorPreference(): ColorPreference {
+	const savedColor = readStorage(() => window.localStorage.getItem(COLOR_KEY));
+	return savedColor === "white" ||
+		savedColor === "blue" ||
+		savedColor === "mint" ||
+		savedColor === "sunset" ||
+		savedColor === "graphite"
+		? savedColor
+		: DEFAULT_COLOR_PREFERENCE;
+}
+
+function readStoredSidebarCollapsed(): boolean {
+	const stored = readStorage(() =>
+		window.localStorage.getItem(SIDEBAR_COLLAPSED_KEY),
+	);
+	return isMobileShellViewport() || stored === "1";
+}
+
+function readStoredSidebarWidth(): number {
+	const rawWidth = Number.parseInt(
+		readStorage(() => window.localStorage.getItem(SIDEBAR_WIDTH_KEY)) ?? "",
+		10,
+	);
+	return Number.isFinite(rawWidth)
+		? clampSidebarWidth(rawWidth)
+		: getSidebarDefaultWidth();
+}
+
 export function useShellPreferences() {
 	const [languagePreference, setLanguagePreference] =
-		useState<LanguagePreference>(DEFAULT_LANGUAGE_PREFERENCE);
+		useState<LanguagePreference>(readStoredLanguagePreference);
 	const [themePreference, setThemePreference] = useState<ThemePreference>(
-		DEFAULT_THEME_PREFERENCE,
+		readStoredThemePreference,
 	);
 	const [colorPreference, setColorPreference] = useState<ColorPreference>(
-		DEFAULT_COLOR_PREFERENCE,
+		readStoredColorPreference,
 	);
-	const [sidebarCollapsed, setSidebarCollapsed] = useState(() =>
-		isMobileShellViewport(),
+	const [sidebarCollapsed, setSidebarCollapsed] = useState(
+		readStoredSidebarCollapsed,
 	);
-	const [sidebarWidth, setSidebarWidth] = useState(() =>
-		getSidebarDefaultWidth(),
-	);
+	const [sidebarWidth, setSidebarWidth] = useState(readStoredSidebarWidth);
 	const isChineseUi = languagePreference === "zh";
 	const shellStyle = {
 		"--fa-sidebar-width": `${sidebarWidth}px`,
 	} as CSSProperties;
 
 	useEffect(() => {
-		const urlLanguage = new URLSearchParams(window.location.search).get("lang");
-		if (urlLanguage === "en" || urlLanguage === "zh") {
-			setLanguagePreference(urlLanguage);
-		}
-		const stored = window.localStorage.getItem(SIDEBAR_COLLAPSED_KEY);
-		setSidebarCollapsed(isMobileShellViewport() || stored === "1");
-		const rawWidth = Number.parseInt(
-			window.localStorage.getItem(SIDEBAR_WIDTH_KEY) ?? "",
-			10,
-		);
-		if (Number.isFinite(rawWidth)) {
-			setSidebarWidth(clampSidebarWidth(rawWidth));
-		} else {
-			setSidebarWidth(getSidebarDefaultWidth());
-		}
-		const savedLanguage =
-			urlLanguage === "en" || urlLanguage === "zh"
-				? urlLanguage
-				: window.localStorage.getItem(LANGUAGE_KEY);
-		if (savedLanguage === "en" || savedLanguage === "zh") {
-			setLanguagePreference(savedLanguage);
-		}
-		const savedTheme = window.localStorage.getItem(THEME_KEY);
-		if (
-			savedTheme === "system" ||
-			savedTheme === "light" ||
-			savedTheme === "dark"
-		) {
-			setThemePreference(savedTheme);
-		}
-		const savedColor = window.localStorage.getItem(COLOR_KEY);
-		if (
-			savedColor === "white" ||
-			savedColor === "blue" ||
-			savedColor === "mint" ||
-			savedColor === "sunset" ||
-			savedColor === "graphite"
-		) {
-			setColorPreference(savedColor);
-		}
-	}, []);
-
-	useEffect(() => {
 		if (!isMobileShellViewport()) {
-			window.localStorage.setItem(
-				SIDEBAR_COLLAPSED_KEY,
-				sidebarCollapsed ? "1" : "0",
-			);
+			writeStorage(SIDEBAR_COLLAPSED_KEY, sidebarCollapsed ? "1" : "0");
 		}
 	}, [sidebarCollapsed]);
 
 	useEffect(() => {
-		window.localStorage.setItem(SIDEBAR_WIDTH_KEY, String(sidebarWidth));
+		writeStorage(SIDEBAR_WIDTH_KEY, String(sidebarWidth));
 	}, [sidebarWidth]);
 
 	useEffect(() => {
 		const media = window.matchMedia(MOBILE_SHELL_QUERY);
 
 		function syncSidebarForViewport() {
-			if (media.matches) {
-				setSidebarCollapsed(true);
-				return;
-			}
-			setSidebarCollapsed(
-				window.localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === "1",
+			const stored = readStorage(() =>
+				window.localStorage.getItem(SIDEBAR_COLLAPSED_KEY),
 			);
+			setSidebarCollapsed(isMobileShellViewport() || stored === "1");
 		}
 
 		function handleResize() {
@@ -131,15 +147,15 @@ export function useShellPreferences() {
 	}, []);
 
 	useEffect(() => {
-		window.localStorage.setItem(LANGUAGE_KEY, languagePreference);
+		writeStorage(LANGUAGE_KEY, languagePreference);
 	}, [languagePreference]);
 
 	useEffect(() => {
-		window.localStorage.setItem(THEME_KEY, themePreference);
+		writeStorage(THEME_KEY, themePreference);
 	}, [themePreference]);
 
 	useEffect(() => {
-		window.localStorage.setItem(COLOR_KEY, colorPreference);
+		writeStorage(COLOR_KEY, colorPreference);
 	}, [colorPreference]);
 
 	useEffect(() => {

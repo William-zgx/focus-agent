@@ -22,9 +22,32 @@ import {
 	normalizeApiBaseUrl,
 	persistApiBaseUrl,
 } from "@/shared/config/env";
-import { createLocalFocusAgentFetch } from "@/android-local-runtime/local-focus-agent-runtime";
 
 const TOKEN_STORAGE_KEY = "focus-agent-token";
+
+function createLazyLocalRuntimeFetch(): typeof fetch | undefined {
+	if (import.meta.env.VITE_FOCUS_AGENT_TARGET !== "android") {
+		return undefined;
+	}
+	let runtimeFetchPromise: Promise<typeof fetch> | null = null;
+	const loadRuntimeFetch = () => {
+		if (!runtimeFetchPromise) {
+			runtimeFetchPromise = import(
+				"@/android-local-runtime/local-focus-agent-runtime"
+			)
+				.then(({ createLocalFocusAgentFetch }) => createLocalFocusAgentFetch())
+				.catch((error) => {
+					runtimeFetchPromise = null;
+					throw error;
+				});
+		}
+		return runtimeFetchPromise;
+	};
+	return (async (input, init) => {
+		const runtimeFetch = await loadRuntimeFetch();
+		return runtimeFetch(input, init);
+	}) as typeof fetch;
+}
 
 interface FocusAgentContextValue {
 	client: FocusAgentClient;
@@ -92,7 +115,7 @@ export function FocusAgentProvider({ children }: PropsWithChildren) {
 	const [apiBaseUrl, setApiBaseUrlState] = useState(appEnv.apiBaseUrl);
 	const apiBaseUrlReady = !appEnv.apiBaseUrlRequired || Boolean(apiBaseUrl);
 	const localRuntimeFetch = useMemo(
-		() => (appEnv.useLocalRuntime ? createLocalFocusAgentFetch() : undefined),
+		() => (appEnv.useLocalRuntime ? createLazyLocalRuntimeFetch() : undefined),
 		[],
 	);
 	const client = useMemo(

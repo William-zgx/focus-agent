@@ -298,8 +298,8 @@ def test_conversation_roundtrip_and_backfill(tmp_path: Path):
 def test_artifact_metadata_repository_roundtrip(monkeypatch, tmp_path: Path):
     storage: dict[str, dict[str, object]] = {}
     monkeypatch.setattr(
-        "focus_agent.repositories.artifact_metadata_repository.psycopg.connect",
-        lambda _database_uri: _FakeArtifactMetadataConnection(storage),
+        "focus_agent.repositories._postgres_base.psycopg.connect",
+        lambda _database_uri, **_kwargs: _FakeArtifactMetadataConnection(storage),
     )
     repo = ArtifactMetadataRepository("postgresql://example.test/focus_agent")
     artifact_one = tmp_path / "launch-plan.md"
@@ -341,8 +341,8 @@ def test_artifact_metadata_repository_roundtrip(monkeypatch, tmp_path: Path):
 def test_artifact_metadata_repository_preserves_created_at_on_upsert(monkeypatch, tmp_path: Path):
     storage: dict[str, dict[str, object]] = {}
     monkeypatch.setattr(
-        "focus_agent.repositories.artifact_metadata_repository.psycopg.connect",
-        lambda _database_uri: _FakeArtifactMetadataConnection(storage),
+        "focus_agent.repositories._postgres_base.psycopg.connect",
+        lambda _database_uri, **_kwargs: _FakeArtifactMetadataConnection(storage),
     )
     repo = ArtifactMetadataRepository("postgresql://example.test/focus_agent")
     artifact = tmp_path / "launch-plan.md"
@@ -369,3 +369,31 @@ def test_artifact_metadata_repository_preserves_created_at_on_upsert(monkeypatch
     assert updated.created_at == original.created_at
     assert updated.updated_at >= original.updated_at
     assert updated.thread_id == "thread-2"
+
+
+def test_artifact_metadata_repository_uses_connection_provider(tmp_path: Path):
+    storage: dict[str, dict[str, object]] = {}
+    connect_calls: list[object] = []
+
+    class FakeProvider:
+        def connect(self, *, row_factory=None):
+            connect_calls.append(row_factory)
+            return _FakeArtifactMetadataConnection(storage)
+
+    repo = ArtifactMetadataRepository(
+        "postgresql://example.test/focus_agent",
+        connection_provider=FakeProvider(),
+    )
+    artifact = tmp_path / "pooled.md"
+    artifact.write_text("hello\n", encoding="utf-8")
+    repo.setup()
+    repo.upsert_from_file(
+        thread_id="thread-1",
+        artifact_id="pooled.md",
+        path=artifact,
+        title="Pooled",
+    )
+
+    assert len(connect_calls) == 2
+    assert connect_calls[0] is None
+    assert connect_calls[1] is not None

@@ -69,19 +69,19 @@ def test_local_env_update_keeps_atomic_replace_and_existing_content(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
+    import os
+
     path = tmp_path / "config" / "local.env"
     path.parent.mkdir()
     path.write_text("# keep\nKEEP=value\nFLAG=false\nREMOVE=old\n", encoding="utf-8")
-    tmp_file = path.with_name(f".{path.name}.tmp")
-    tmp_file.write_text("stale temporary content", encoding="utf-8")
     replace_calls: list[tuple[Path, Path]] = []
-    original_replace = Path.replace
+    original_replace = os.replace
 
-    def record_replace(source: Path, target: Path) -> Path:
-        replace_calls.append((source, target))
-        return original_replace(source, target)
+    def record_replace(source: str | Path, target: str | Path) -> None:
+        replace_calls.append((Path(source), Path(target)))
+        original_replace(source, target)
 
-    monkeypatch.setattr(Path, "replace", record_replace)
+    monkeypatch.setattr(admin_config_io.os, "replace", record_replace)
 
     admin_config._write_local_env_updates(
         path,
@@ -89,5 +89,27 @@ def test_local_env_update_keeps_atomic_replace_and_existing_content(
     )
 
     assert path.read_text(encoding="utf-8") == ("# keep\nKEEP=value\nFLAG=true\n\nADDED=3\n")
-    assert replace_calls == [(tmp_file, path)]
-    assert not tmp_file.exists()
+    assert len(replace_calls) == 1
+    source_path, target_path = replace_calls[0]
+    assert target_path == path
+    assert source_path.parent == path.parent
+    assert source_path.name.startswith(f".{path.name}.")
+    assert source_path.name.endswith(".tmp")
+    assert not source_path.exists()
+
+
+def test_write_text_atomic_cleans_up_temp_file_on_replace_error(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "config" / "local.env"
+
+    def failing_replace(_source: str | Path, _target: str | Path) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(admin_config_io.os, "replace", failing_replace)
+
+    with pytest.raises(OSError, match="disk full"):
+        admin_config_io._write_text_atomic(path, "KEY=value\n")
+
+    assert list(path.parent.glob("*.tmp")) == []

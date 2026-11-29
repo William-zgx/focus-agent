@@ -34,6 +34,7 @@ export function branchZoomLabel(value: number) {
 export { BRANCH_ZOOM_MAX, BRANCH_ZOOM_MIN };
 
 export function useBranchTreeViewport({
+	graphDependency,
 	nodeIndex,
 	onDetailPositionUpdate,
 	selectedThreadId,
@@ -48,6 +49,7 @@ export function useBranchTreeViewport({
 	const gestureStartZoomRef = useRef(1);
 	const pendingZoomCenterBehaviorRef = useRef<ScrollBehavior | null>(null);
 	const canvasAutoCenteringRef = useRef(false);
+	const autoCenterCleanupRef = useRef<(() => void) | null>(null);
 
 	branchZoomRef.current = branchZoom;
 
@@ -83,18 +85,45 @@ export function useBranchTreeViewport({
 			const left = Math.min(Math.max(0, desiredLeft), maxScrollLeft);
 			const top = Math.min(Math.max(0, desiredTop), maxScrollTop);
 
+			autoCenterCleanupRef.current?.();
 			canvasAutoCenteringRef.current = true;
 			setViewportNudge({
 				x: Math.round(left - desiredLeft),
 				y: Math.round(top - desiredTop),
 			});
+			const willScroll =
+				Math.abs(canvas.scrollLeft - left) > 1 ||
+				Math.abs(canvas.scrollTop - top) > 1;
 			canvas.scrollTo({ left, top, behavior });
-			window.requestAnimationFrame(() => {
+			if (!willScroll) {
+				const frame = window.requestAnimationFrame(() => {
+					canvasAutoCenteringRef.current = false;
+					autoCenterCleanupRef.current = null;
+				});
+				autoCenterCleanupRef.current = () => {
+					window.cancelAnimationFrame(frame);
+					canvasAutoCenteringRef.current = false;
+					autoCenterCleanupRef.current = null;
+				};
+				return;
+			}
+			const finishAutoCenter = () => {
+				window.clearTimeout(fallbackTimer);
+				canvas.removeEventListener("scrollend", finishAutoCenter);
 				canvasAutoCenteringRef.current = false;
-			});
+				autoCenterCleanupRef.current = null;
+			};
+			const fallbackTimer = window.setTimeout(
+				finishAutoCenter,
+				behavior === "smooth" ? 600 : 120,
+			);
+			canvas.addEventListener("scrollend", finishAutoCenter, { once: true });
+			autoCenterCleanupRef.current = finishAutoCenter;
 		},
 		[nodeIndex, readCanvasInsets, selectedThreadId],
 	);
+
+	useEffect(() => () => autoCenterCleanupRef.current?.(), []);
 
 	const updateBranchZoom = useCallback(
 		(nextZoom: number, behavior: ScrollBehavior = "auto") => {
@@ -124,8 +153,9 @@ export function useBranchTreeViewport({
 	}, []);
 
 	useEffect(() => {
+		void graphDependency;
 		setViewportNudge({ x: 0, y: 0 });
-	}, []);
+	}, [graphDependency]);
 
 	useEffect(() => {
 		const behavior = pendingZoomCenterBehaviorRef.current;

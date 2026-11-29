@@ -1,17 +1,8 @@
 from __future__ import annotations
 
-import importlib
 import re
 from dataclasses import fields, is_dataclass, replace
-from typing import TYPE_CHECKING, Any
-
-if TYPE_CHECKING:
-    from focus_agent.api.contract_models.admin_config import (
-        AdminModelConfigPayload,
-        AdminModelProviderConfigPayload,
-        AdminToolConfigPayload,
-        AdminToolConfigUpdateRequest,
-    )
+from typing import Any
 
 from focus_agent.config import (
     ConfiguredModel,
@@ -22,10 +13,13 @@ from focus_agent.config import (
 from focus_agent.config_parts.env import parse_bool
 
 from .admin_config_fields import ConfigFieldSpec
-
-
-def _admin_config_contracts():
-    return importlib.import_module("focus_agent.api.contract_models.admin_config")
+from .admin_config_models import (
+    AdminModelConfigPayload,
+    AdminModelProviderConfigPayload,
+    AdminToolConfigPayload,
+    AdminToolConfigUpdateRequest,
+    AdminToolProviderConfigPayload,
+)
 
 
 def _admin_config_error(message: str) -> ValueError:
@@ -139,9 +133,8 @@ def _render_tool_catalog_toml(
             existing=getattr(current, item.name),
         )
 
-    contracts = _admin_config_contracts()
     providers = [
-        contracts.AdminToolProviderConfigPayload(
+        AdminToolProviderConfigPayload(
             id=provider.id,
             enabled=provider.enabled,
             order=provider.order,
@@ -195,8 +188,7 @@ def _tool_payload_from_current(
     catalog: ToolCatalogConfig,
 ) -> AdminToolConfigPayload:
     values = _dataclass_values(config)
-    contracts = _admin_config_contracts()
-    return contracts.AdminToolConfigPayload(
+    return AdminToolConfigPayload(
         name=name,
         enabled=bool(values.pop("enabled", True)),
         label=str(values.pop("label", name)),
@@ -224,8 +216,7 @@ def _merge_tool_payload(
         if key in allowed_settings and value is not None
     }
     settings.update(payload.settings)
-    contracts = _admin_config_contracts()
-    return contracts.AdminToolConfigPayload(
+    return AdminToolConfigPayload(
         name=payload.name,
         enabled=payload.enabled
         if payload.enabled is not None

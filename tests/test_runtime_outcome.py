@@ -7,6 +7,8 @@ from langchain.messages import AIMessage, ToolMessage
 from focus_agent.core.runtime_outcome import (
     build_task_outcome,
     build_tool_outcomes_from_messages,
+    normalize_operation_fingerprint,
+    normalize_operation_metadata_value,
     runtime_payload_from_tool_outcome,
     tool_outcome_from_message,
 )
@@ -351,3 +353,47 @@ def test_task_outcome_distinguishes_answered_degraded_and_blocked():
     assert blocked["status"] == "blocked"
     assert blocked["answer_basis"] == "blocked"
     assert blocked["degradation_reason"] == "tool approval denied"
+
+
+def test_build_task_outcome_sanitizes_operation_metadata():
+    outcome = build_task_outcome(
+        user_goal="update billing address",
+        execution_contract={
+            "status": "satisfied",
+            "policy": "execution",
+            "operation_id": "  update_address  ",
+            "execution_version": " v3 ",
+            "superseded_execution_versions": [
+                " v1 ",
+                "v1",
+                "v2",
+                "",
+                "   ",
+                123,
+                "v" + "x" * 128,
+            ],
+        },
+        answer_verification={"status": "verified"},
+        final_answer="Done.",
+    )
+    assert outcome["operation_id"] == "update_address"
+    assert outcome["execution_version"] == "v3"
+    assert outcome["superseded_execution_versions"] == ["v1", "v2"]
+
+    rejected = build_task_outcome(
+        user_goal="update billing address",
+        execution_contract={
+            "operation_id": "x" * 129,
+            "execution_version": 42,
+            "superseded_execution_versions": ["   ", "y" * 129],
+        },
+        answer_verification={"status": "verified"},
+        final_answer="Done.",
+    )
+    assert "operation_id" not in rejected
+    assert "execution_version" not in rejected
+    assert "superseded_execution_versions" not in rejected
+    assert normalize_operation_metadata_value("  v1 ") == "v1"
+    assert normalize_operation_metadata_value("x" * 129) is None
+    assert normalize_operation_fingerprint("a" * 64) == "a" * 64
+    assert normalize_operation_fingerprint("A" * 64) is None

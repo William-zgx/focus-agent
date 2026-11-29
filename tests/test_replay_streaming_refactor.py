@@ -4,6 +4,7 @@ from types import SimpleNamespace
 
 from focus_agent.api.routers.harness_runs import replay_streaming
 from focus_agent.api.routers.harness_runs import replay_streaming_lifecycle as lifecycle
+from focus_agent.api.routers.harness_runs.replay_finalization import _HarnessRunFinalizer
 from focus_agent.harness.runtime import RunStatus
 
 
@@ -35,7 +36,7 @@ def test_lifecycle_helpers_report_failures():
         async def publish(event_name, **data):
             published.append((event_name, data))
 
-        interrupted = await lifecycle._handle_stream_exception(
+        finalizer = _HarnessRunFinalizer(
             runtime=runtime,
             chat=SimpleNamespace(
                 _response_payload=lambda **kwargs: {"thread_id": "thread-1"},
@@ -45,17 +46,20 @@ def test_lifecycle_helpers_report_failures():
             run_id="run-1",
             thread_id="thread-1",
             user_id="user-1",
+            kind="chat.turn",
             context=SimpleNamespace(root_thread_id="root-1"),
             branch_meta={"branch": "main"},
             trace_correlation=None,
-            publish=publish,
-            exc=RuntimeError("stream failed"),
-            kind="chat.turn",
-            final_payload={"messages": []},
+            payload={"messages": []},
             initial_message_count=0,
             initial_llm_calls=0,
             started_at=0,
             record_harness_turn=lambda **kwargs: recorded.append(kwargs),
+        )
+        interrupted = await lifecycle._handle_stream_exception(
+            finalizer=finalizer,
+            publish=publish,
+            exc=RuntimeError("stream failed"),
         )
 
         assert interrupted is False
@@ -100,7 +104,7 @@ def test_lifecycle_helpers_mark_timeout_runs_with_timeout_status():
         async def publish(event_name, **data):
             published.append((event_name, data))
 
-        interrupted = await lifecycle._handle_stream_exception(
+        finalizer = _HarnessRunFinalizer(
             runtime=SimpleNamespace(run_manager=manager),
             chat=SimpleNamespace(
                 _response_payload=lambda **kwargs: {"thread_id": "thread-timeout"},
@@ -110,17 +114,20 @@ def test_lifecycle_helpers_mark_timeout_runs_with_timeout_status():
             run_id="run-timeout",
             thread_id="thread-timeout",
             user_id="user-1",
+            kind="chat.turn",
             context=SimpleNamespace(root_thread_id="root-timeout"),
             branch_meta={"branch": "main"},
             trace_correlation=None,
-            publish=publish,
-            exc=TimeoutError("Graph stream was idle for 45 seconds."),
-            kind="chat.turn",
-            final_payload={"messages": []},
+            payload={"messages": []},
             initial_message_count=0,
             initial_llm_calls=0,
             started_at=0,
             record_harness_turn=lambda **kwargs: recorded.append(kwargs),
+        )
+        interrupted = await lifecycle._handle_stream_exception(
+            finalizer=finalizer,
+            publish=publish,
+            exc=TimeoutError("Graph stream was idle for 45 seconds."),
         )
 
         assert interrupted is False

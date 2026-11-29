@@ -22,7 +22,13 @@ from .dedupe import (
     merge_duplicate_records,
     should_replace_memory,
 )
-from .embedding_cleanup import delete_embedding_artifacts
+from .embedding_cleanup import (
+    delete_embedding_artifacts,
+    is_embedding_ready_result,
+    is_memory_forgotten,
+    is_memory_redacted,
+    update_memory_embedding_status,
+)
 from .embedding_service import MemoryEmbeddingService
 from .models import (
     MemoryAuditEvent,
@@ -85,7 +91,7 @@ class MemoryService:
                     actor=actor,
                 )
                 outcome["skipped"].append(
-                    {"summary": record.summary or record.content[:80], "reason": "policy"}
+                    {"summary": _redacted_summary(record, max_chars=80), "reason": "policy"}
                 )
                 outcome["decisions"].append(decision.model_dump(mode="json"))
                 continue
@@ -123,6 +129,9 @@ class MemoryService:
     ) -> MemoryWriteDecision:
         sanitized = _sanitize_request(request)
         had_existing = False
+        last_existing_id: str | None = None
+        existing: MemoryRecord | None = None
+        last_conflict_reason = "stale_revision"
         for attempt in range(3):
             record = _record_from_request(sanitized)
             existing = self.repository.find_existing(
@@ -133,21 +142,31 @@ class MemoryService:
                 scope=record.scope.value,
             )
             if existing is None and had_existing:
-                return self._decision(
-                    status=MemoryWriteDecisionStatus.SKIPPED,
-                    action="protected",
-                    reason="protected",
-                    request=sanitized,
-                    actor=actor,
+                prior = (
+                    self.repository.get_record(last_existing_id)
+                    if last_existing_id and has_repo_method(self.repository, "get_record")
+                    else None
                 )
+                if prior is None or is_memory_forgotten(prior):
+                    return self._decision(
+                        status=MemoryWriteDecisionStatus.SKIPPED,
+                        action="protected",
+                        reason="protected",
+                        request=sanitized,
+                        record=prior,
+                        actor=actor,
+                    )
+                had_existing = False
+                last_existing_id = None
             if existing is None:
                 try:
                     self.repository.upsert_record(record)
                 except UniqueViolation:
+                    last_conflict_reason = "unique_violation"
                     if attempt < 2:
                         continue
-                    raise
-                if _is_redacted_record(record):
+                    break
+                if is_memory_redacted(record):
                     self._record_redaction_audit(record, request=sanitized, actor=actor)
                 self._write_embedding_best_effort(record)
                 return self._decision(
@@ -159,6 +178,7 @@ class MemoryService:
                     actor=actor,
                 )
             had_existing = True
+            last_existing_id = existing.memory_id
             is_conflict = is_possible_memory_conflict(
                 existing, sanitized
             ) and not should_replace_memory(existing, sanitized)
@@ -174,10 +194,16 @@ class MemoryService:
                     update={"status": MemoryStatus.ACTIVE}
                 )
             )
-            mutation = self._update_existing_if_current(
-                updated,
-                expected_updated_at=existing.updated_at,
-            )
+            try:
+                mutation = self._update_existing_if_current(
+                    updated,
+                    expected_updated_at=existing.updated_at,
+                )
+            except UniqueViolation:
+                last_conflict_reason = "unique_violation"
+                if attempt < 2:
+                    continue
+                break
             if mutation is None:
                 return self._decision(
                     status=MemoryWriteDecisionStatus.SKIPPED,
@@ -187,6 +213,7 @@ class MemoryService:
                     actor=actor,
                 )
             if mutation == MemoryMutationResult.STALE:
+                last_conflict_reason = "stale_revision"
                 continue
             if mutation in {MemoryMutationResult.PROTECTED, MemoryMutationResult.MISSING}:
                 return self._decision(
@@ -194,6 +221,7 @@ class MemoryService:
                     action=mutation.value,
                     reason=mutation.value,
                     request=sanitized,
+                    record=existing if mutation == MemoryMutationResult.PROTECTED else None,
                     actor=actor,
                 )
             if is_conflict:
@@ -205,7 +233,7 @@ class MemoryService:
                     record=updated,
                     actor=actor,
                 )
-            if _is_redacted_record(updated):
+            if is_memory_redacted(updated):
                 self._record_redaction_audit(updated, request=sanitized, actor=actor)
             self._write_embedding_best_effort(updated)
             return self._decision(
@@ -218,8 +246,8 @@ class MemoryService:
             )
         return self._decision(
             status=MemoryWriteDecisionStatus.CONFLICT,
-            action="stale_revision",
-            reason="stale_revision",
+            action=last_conflict_reason,
+            reason=last_conflict_reason,
             request=sanitized,
             record=existing,
             actor=actor,
@@ -301,8 +329,9 @@ class MemoryService:
         )
 
     def _write_embedding_best_effort(self, record: MemoryRecord) -> None:
-        if _is_redacted_record(record):
-            self._mark_embedding_failed(record, reason="sensitive_content_redacted")
+        if is_memory_redacted(record):
+            self._delete_embedding_artifacts(record.memory_id)
+            self._mark_embedding_failed(record)
             return
         if _memory_embedding_async_enabled() and self._enqueue_embedding_best_effort(record):
             return
@@ -311,14 +340,12 @@ class MemoryService:
         try:
             result = self.embedding_service.ensure_embedding(record)
             result_status = str(result.get("status") or "") if isinstance(result, dict) else ""
-            if result_status == "stale":
+            if result_status in {"stale", "rejected"}:
                 return
-            if result_status == "rejected":
-                return
-            if result_status in {"written", "skipped"}:
+            if is_embedding_ready_result(result):
                 self._mark_embedding_ready(record)
         except Exception:  # noqa: BLE001
-            self._mark_embedding_failed(record, reason="embedding_failed")
+            self._mark_embedding_failed(record)
             logger.warning(
                 "failed to write memory embedding for memory_id=%s",
                 record.memory_id,
@@ -357,7 +384,7 @@ class MemoryService:
                         "memory embedding enqueue skipped for memory_id=%s: job already queued",
                         record.memory_id,
                     )
-                return True
+                return enqueued
             enqueue = getattr(backend, "enqueue", None)
             if callable(enqueue):
                 return bool(enqueue("memory_embedding", payload))
@@ -376,69 +403,20 @@ class MemoryService:
     def _mark_embedding_ready(self, record: MemoryRecord) -> None:
         self._update_embedding_status(record, "ready")
 
-    def _mark_embedding_failed(self, record: MemoryRecord, *, reason: str) -> None:
-        self._update_embedding_status(record, "failed", reason=reason)
+    def _mark_embedding_failed(self, record: MemoryRecord) -> None:
+        self._update_embedding_status(record, "failed")
 
-    def _update_embedding_status(
-        self,
-        record: MemoryRecord,
-        status: str,
-        *,
-        reason: str | None = None,
-    ) -> None:
-        if not has_repo_method(self.repository, "update_record_embedding_status"):
-            current = (
-                self.repository.get_record(record.memory_id)
-                if has_repo_method(self.repository, "get_record")
-                else record
-            ) or record
-            if current.status == MemoryStatus.FORGOTTEN or current.deleted_at is not None:
-                self._delete_embedding_artifacts(record.memory_id)
-                return
-            provider = getattr(self.embedding_service, "provider", None)
-            now = datetime.now(UTC)
-            self.repository.upsert_record(
-                current.model_copy(
-                    update={
-                        "embedding_status": status,
-                        "embedding_model_id": getattr(provider, "model_id", None),
-                        "embedding_updated_at": now,
-                        "updated_at": now,
-                    }
-                )
-            )
-            return
+    def _update_embedding_status(self, record: MemoryRecord, status: str) -> None:
         provider = getattr(self.embedding_service, "provider", None)
-        try:
-            updated = self.repository.update_record_embedding_status(
-                memory_id=record.memory_id,
-                status=status,
-                model_id=getattr(provider, "model_id", None),
-                updated_at=datetime.now(UTC),
-                expected_fingerprint=record.fingerprint or memory_fingerprint(record),
-            )
-        except TypeError:
-            updated = self.repository.update_record_embedding_status(
-                memory_id=record.memory_id,
-                status=status,
-                model_id=getattr(provider, "model_id", None),
-                updated_at=datetime.now(UTC),
-            )
-        if not updated:
-            self._handle_embedding_status_rejected(record)
-
-    def _handle_embedding_status_rejected(self, record: MemoryRecord) -> None:
-        current = (
-            self.repository.get_record(record.memory_id)
-            if has_repo_method(self.repository, "get_record")
-            else None
+        update_memory_embedding_status(
+            self.repository,
+            record,
+            status,
+            model_id=getattr(provider, "model_id", None),
+            retrieval_index=self.retrieval_index,
+            raise_on_stale=False,
+            ignore_cleanup_errors=True,
         )
-        if (
-            current is None
-            or current.status == MemoryStatus.FORGOTTEN
-            or current.deleted_at is not None
-        ):
-            self._delete_embedding_artifacts(record.memory_id)
 
     def _delete_embedding_artifacts(self, memory_id: str) -> None:
         try:
@@ -486,6 +464,7 @@ class MemoryService:
         actor: str,
         record: MemoryRecord | None = None,
     ) -> MemoryWriteDecision:
+        redacted_payload = _redacted_payload(request)
         audit = MemoryAuditEvent(
             event_id=str(uuid4()),
             action=action,
@@ -498,7 +477,7 @@ class MemoryService:
             root_thread_id=request.root_thread_id,
             source_thread_id=request.source_thread_id,
             source_branch_id=request.source_branch_id,
-            data=_redacted_payload(request),
+            data=redacted_payload,
         )
         audit_id = self.repository.append_audit_event(audit)
         return MemoryWriteDecision(
@@ -507,8 +486,8 @@ class MemoryService:
             memory_id=record.memory_id if record else None,
             audit_id=audit_id,
             action=action,
-            summary=request.summary or request.content[:120],
-            redacted_payload=_redacted_payload(request),
+            summary=_redacted_summary(request, max_chars=120),
+            redacted_payload=redacted_payload,
         )
 
     @staticmethod
@@ -560,16 +539,18 @@ def _memory_embedding_async_enabled() -> bool:
 
 def _sanitize_request(request: MemoryWriteRequest) -> MemoryWriteRequest:
     content = _redact_sensitive_text(request.content)
-    summary = _redact_sensitive_text(request.summary or request.content[:240])
-    tags = sorted(
-        set(request.tags)
-        | (
-            {"redacted"}
-            if content != request.content or summary != (request.summary or request.content[:240])
-            else set()
-        )
+    summary = _redact_sensitive_text(request.summary) if request.summary else content[:240]
+    was_redacted = content != request.content or (
+        bool(request.summary) and summary != request.summary
     )
+    tags = sorted(set(request.tags) | ({"redacted"} if was_redacted else set()))
     return request.model_copy(update={"content": content, "summary": summary, "tags": tags})
+
+
+def _redacted_summary(request: MemoryWriteRequest, *, max_chars: int) -> str:
+    if request.summary:
+        return _redact_sensitive_text(request.summary)
+    return _redact_sensitive_text(request.content)[:max_chars]
 
 
 def _redacted_payload(request: MemoryWriteRequest) -> dict[str, object]:
@@ -578,7 +559,7 @@ def _redacted_payload(request: MemoryWriteRequest) -> dict[str, object]:
         "scope": request.scope.value,
         "visibility": request.visibility.value,
         "namespace": list(request.namespace),
-        "summary": _redact_sensitive_text(request.summary or request.content[:160]),
+        "summary": _redacted_summary(request, max_chars=160),
         "tags": list(request.tags),
         "evidence_refs": list(request.evidence_refs),
         "source_thread_id": request.source_thread_id,
@@ -607,10 +588,6 @@ def _redact_sensitive_text(text: str) -> str:
     for pattern in _SENSITIVE_PATTERNS:
         redacted = pattern.sub("[redacted]", redacted)
     return redacted
-
-
-def _is_redacted_record(record: MemoryRecord) -> bool:
-    return any(str(tag).casefold() == "redacted" for tag in record.tags)
 
 
 __all__ = ["MemoryService"]

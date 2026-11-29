@@ -84,11 +84,6 @@ export function AdminUserDetailDrawer({
 	const roleChips = useMemo(() => splitRoleDraft(roleDraft), [roleDraft]);
 
 	useEffect(() => {
-		setActiveTab("profile");
-		setMessage(null);
-	}, []);
-
-	useEffect(() => {
 		if (!user) return;
 		setUsername(user.username ?? "");
 		setDisplayName(user.display_name ?? "");
@@ -271,6 +266,12 @@ export function AdminUserDetailDrawer({
 			</div>
 
 			<div className="fa-admin-drawer-body">
+				{message ? (
+					<div className={`fa-inline-notice ${messageNoticeTone(message)}`}>
+						{message}
+					</div>
+				) : null}
+
 				{activeTab === "profile" ? (
 					<ProfilePanel
 						busy={busy}
@@ -300,7 +301,6 @@ export function AdminUserDetailDrawer({
 						isChineseUi={isChineseUi}
 						isSavingRoles={updateRoles.isPending}
 						isSavingStatus={updateStatus.isPending}
-						message={message}
 						onReasonDraftChange={setReasonDraft}
 						onRoleDraftChange={setRoleDraft}
 						onSaveRoles={handleSaveRoles}
@@ -341,6 +341,18 @@ export function AdminUserDetailDrawer({
 			</div>
 		</div>
 	);
+}
+
+function messageNoticeTone(message: string) {
+	const normalized = message.toLowerCase();
+	return normalized.includes("failed") ||
+		normalized.includes("invalid") ||
+		normalized.includes("required") ||
+		message.includes("请填写") ||
+		message.includes("失败") ||
+		message.includes("无效")
+		? "is-danger"
+		: "is-success";
 }
 
 function tabLabel(tab: UserDetailTab, isChineseUi: boolean) {

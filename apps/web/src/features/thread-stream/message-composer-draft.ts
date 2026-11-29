@@ -31,8 +31,9 @@ export function useMessageComposerDraft({
 	}, []);
 
 	useEffect(() => {
+		void message;
 		autoResizeComposer();
-	}, [autoResizeComposer]);
+	}, [autoResizeComposer, message]);
 
 	useEffect(() => {
 		if (!onPreviewContextUsage || isReadOnly) return;

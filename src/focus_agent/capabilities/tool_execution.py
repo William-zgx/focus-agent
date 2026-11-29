@@ -115,6 +115,7 @@ def execute_single_untraced(
                 context_budget=context_budget,
                 parallel_batch_size=parallel_batch_size,
                 cache_hit=True,
+                extra_runtime_info=side_effect_runtime_info(item),
                 observation_saver=observation_saver,
                 observation_thread_id=observation_thread_id,
             )
@@ -176,6 +177,7 @@ def execute_single_untraced(
                     context_budget=context_budget,
                     parallel_batch_size=parallel_batch_size,
                     fallback_used=True,
+                    extra_runtime_info=side_effect_runtime_info(item),
                     observation_saver=observation_saver,
                     observation_thread_id=observation_thread_id,
                 )
@@ -295,21 +297,19 @@ def trim_success(
             )
 
         def unavailable(error: str) -> tuple[str, dict[str, Any], str | None]:
+            unretrievable = _unretrievable_tool_observation(
+                observation,
+                tool_name=tool_name,
+                max_chars=fallback_limit,
+            )
             runtime_info.update(
                 {
                     "observation_retrievable": False,
                     "observation_artifact_error": error,
+                    "observation_trimmed_chars": len(unretrievable),
                 }
             )
-            return (
-                _unretrievable_tool_observation(
-                    observation,
-                    tool_name=tool_name,
-                    max_chars=fallback_limit,
-                ),
-                runtime_info,
-                None,
-            )
+            return unretrievable, runtime_info, None
 
         if tool_name == "artifact_read":
             compacted = _compact_existing_artifact_read(
@@ -322,6 +322,7 @@ def trim_success(
                     {
                         "observation_retrievable": False,
                         "observation_existing_artifact": True,
+                        "observation_trimmed_chars": len(compacted),
                         "observation_artifact_error": (
                             "artifact_read output was bounded in place; "
                             "the existing artifact reference remains readable."
@@ -440,7 +441,7 @@ def _compact_existing_artifact_read(
         )
         return budgeted == candidate
 
-    low = 0
+    low = 1 if content else 0
     high = len(content)
     best: str | None = None
     while low <= high:

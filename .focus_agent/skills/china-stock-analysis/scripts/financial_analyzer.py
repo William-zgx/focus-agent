@@ -2,20 +2,11 @@
 """
 A股财务分析模块
 提供财务健康度分析、杜邦分析、异常检测等功能
-
-依赖: pip install akshare pandas numpy
 """
 
 import argparse
 import json
-import sys
 from datetime import datetime
-from importlib.util import find_spec
-
-if find_spec("pandas") is None or find_spec("numpy") is None:
-    print("错误: 请先安装依赖库")
-    print("pip install pandas numpy")
-    sys.exit(1)
 
 
 class FinancialAnalyzer:
@@ -78,7 +69,7 @@ class FinancialAnalyzer:
             result["trend"].append(f"ROE呈{trend}趋势")
 
         roe = latest.get("ROE")
-        if roe:
+        if roe is not None:
             result["assessment"] = self._assess_roe(roe)
 
         return result
@@ -104,18 +95,14 @@ class FinancialAnalyzer:
         }
 
         # 风险评估
-        risk_checks = [
-            (debt_ratio and debt_ratio > 70, f"资产负债率偏高 ({debt_ratio:.1f}%)，需关注偿债压力"),
-            (
-                current_ratio and current_ratio < 1,
-                f"流动比率偏低 ({current_ratio:.2f})，短期偿债能力较弱",
-            ),
-            (
-                quick_ratio and quick_ratio < 0.8,
-                f"速动比率偏低 ({quick_ratio:.2f})，短期流动性风险",
-            ),
-        ]
-        result["risks"] = [msg for condition, msg in risk_checks if condition]
+        risks = []
+        if debt_ratio is not None and debt_ratio > 70:
+            risks.append(f"资产负债率偏高 ({debt_ratio:.1f}%)，需关注偿债压力")
+        if current_ratio is not None and current_ratio < 1:
+            risks.append(f"流动比率偏低 ({current_ratio:.2f})，短期偿债能力较弱")
+        if quick_ratio is not None and quick_ratio < 0.8:
+            risks.append(f"速动比率偏低 ({quick_ratio:.2f})，短期流动性风险")
+        result["risks"] = risks
 
         # 综合评估
         risk_count = len(result["risks"])
@@ -151,18 +138,14 @@ class FinancialAnalyzer:
         }
 
         # 观察分析
-        observation_checks = [
-            (ar_days and ar_days > 90, f"应收账款周转天数较长 ({ar_days:.0f}天)，回款较慢"),
-            (
-                inventory_days and inventory_days > 180,
-                f"存货周转天数较长 ({inventory_days:.0f}天)，库存管理需关注",
-            ),
-            (
-                asset_turnover and asset_turnover < 0.5,
-                f"总资产周转率较低 ({asset_turnover:.2f})，资产利用效率有待提高",
-            ),
-        ]
-        result["observations"] = [msg for condition, msg in observation_checks if condition]
+        observations = []
+        if ar_days is not None and ar_days > 90:
+            observations.append(f"应收账款周转天数较长 ({ar_days:.0f}天)，回款较慢")
+        if inventory_days is not None and inventory_days > 180:
+            observations.append(f"存货周转天数较长 ({inventory_days:.0f}天)，库存管理需关注")
+        if asset_turnover is not None and asset_turnover < 0.5:
+            observations.append(f"总资产周转率较低 ({asset_turnover:.2f})，资产利用效率有待提高")
+        result["observations"] = observations
 
         if not result["observations"]:
             result["assessment"] = "良好 - 运营效率指标正常"
@@ -226,7 +209,9 @@ class FinancialAnalyzer:
             if trend:
                 result["trend"].append(trend)
 
-        avg_growth = result["metrics"].get("平均净利润增长率", 0) or 0
+        avg_growth = result["metrics"].get("平均净利润增长率")
+        if avg_growth is None:
+            avg_growth = 0
         result["assessment"] = self._assess_growth_rate(avg_growth)
 
         return result
@@ -255,7 +240,7 @@ class FinancialAnalyzer:
         }
 
         # 判断ROE驱动因素
-        if net_margin and asset_turnover and equity_multiplier:
+        if net_margin is not None and asset_turnover is not None and equity_multiplier is not None:
             drivers = []
             if net_margin > 15:
                 drivers.append("高净利率")
@@ -287,7 +272,11 @@ class FinancialAnalyzer:
         revenue_growth = self._safe_float(
             current.get("营业收入增长率", current.get("主营业务收入增长率"))
         )
-        if ar_growth and revenue_growth and ar_growth > revenue_growth * 1.5:
+        if (
+            ar_growth is not None
+            and revenue_growth is not None
+            and ar_growth > revenue_growth * 1.5
+        ):
             result["signals"].append(
                 {
                     "type": "应收账款增速异常",
@@ -298,7 +287,11 @@ class FinancialAnalyzer:
 
         # 2. 存货异常
         inventory_growth = self._safe_float(current.get("存货增长率"))
-        if inventory_growth and revenue_growth and inventory_growth > revenue_growth * 2:
+        if (
+            inventory_growth is not None
+            and revenue_growth is not None
+            and inventory_growth > revenue_growth * 2
+        ):
             result["signals"].append(
                 {
                     "type": "存货增速异常",
@@ -310,7 +303,7 @@ class FinancialAnalyzer:
         # 3. 毛利率异常波动
         current_gm = self._safe_float(current.get("销售毛利率"))
         previous_gm = self._safe_float(previous.get("销售毛利率"))
-        if current_gm and previous_gm:
+        if current_gm is not None and previous_gm is not None:
             gm_change = abs(current_gm - previous_gm)
             if gm_change > 10:
                 result["signals"].append(
@@ -328,7 +321,7 @@ class FinancialAnalyzer:
             try:
                 ocf = self._safe_float(cash_flow[0].get("经营活动产生的现金流量净额"))
                 net_profit = self._safe_float(income[0].get("净利润"))
-                if ocf and net_profit and net_profit > 0:
+                if ocf is not None and net_profit is not None and net_profit > 0:
                     ocf_ratio = ocf / net_profit
                     if ocf_ratio < 0.5:
                         result["signals"].append(
@@ -396,7 +389,7 @@ class FinancialAnalyzer:
 
         # 盈利能力评分
         roe = profitability.get("metrics", {}).get("当前ROE")
-        if roe:
+        if roe is not None:
             if roe > 20:
                 score += 15
             elif roe > 15:
@@ -411,7 +404,9 @@ class FinancialAnalyzer:
         score += 10 if not risks else -len(risks) * 3
 
         # 成长性评分
-        avg_growth = growth.get("metrics", {}).get("平均净利润增长率", 0) or 0
+        avg_growth = growth.get("metrics", {}).get("平均净利润增长率")
+        if avg_growth is None:
+            avg_growth = 0
         if avg_growth > 20:
             score += 15
         elif avg_growth > 10:

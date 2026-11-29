@@ -1,10 +1,10 @@
 from langchain_core.messages import AIMessage, HumanMessage
 
-from focus_agent.providers.moonshot_openai import MoonshotChatOpenAI
+from focus_agent.providers.reasoning_openai import ReasoningAwareChatOpenAI
 
 
 def test_moonshot_request_payload_preserves_reasoning_content_for_tool_call_history():
-    model = MoonshotChatOpenAI(
+    model = ReasoningAwareChatOpenAI(
         model="kimi-k2.6",
         api_key="test-key",
         base_url="https://api.moonshot.cn/v1",
@@ -35,7 +35,7 @@ def test_moonshot_request_payload_preserves_reasoning_content_for_tool_call_hist
 
 
 def test_moonshot_chat_result_keeps_reasoning_content_from_response():
-    model = MoonshotChatOpenAI(
+    model = ReasoningAwareChatOpenAI(
         model="kimi-k2.6",
         api_key="test-key",
         base_url="https://api.moonshot.cn/v1",
@@ -74,7 +74,7 @@ def test_moonshot_chat_result_keeps_reasoning_content_from_response():
 
 
 def test_moonshot_stream_chunk_keeps_reasoning_content():
-    model = MoonshotChatOpenAI(
+    model = ReasoningAwareChatOpenAI(
         model="kimi-k2.6",
         api_key="test-key",
         base_url="https://api.moonshot.cn/v1",
@@ -113,7 +113,7 @@ def test_moonshot_stream_chunk_keeps_reasoning_content():
 
 
 def test_moonshot_stream_chunk_hides_content_that_duplicates_reasoning_content():
-    model = MoonshotChatOpenAI(
+    model = ReasoningAwareChatOpenAI(
         model="kimi-k2.6",
         api_key="test-key",
         base_url="https://api.moonshot.cn/v1",
@@ -142,7 +142,7 @@ def test_moonshot_stream_chunk_hides_content_that_duplicates_reasoning_content()
 
 
 def test_moonshot_stream_chunk_keeps_visible_content_distinct_from_reasoning_content():
-    model = MoonshotChatOpenAI(
+    model = ReasoningAwareChatOpenAI(
         model="kimi-k2.6",
         api_key="test-key",
         base_url="https://api.moonshot.cn/v1",
@@ -171,7 +171,7 @@ def test_moonshot_stream_chunk_keeps_visible_content_distinct_from_reasoning_con
 
 
 def test_moonshot_request_payload_normalizes_langchain_reasoningcontent_blocks():
-    model = MoonshotChatOpenAI(
+    model = ReasoningAwareChatOpenAI(
         model="kimi-k2.6",
         api_key="test-key",
         base_url="https://api.moonshot.cn/v1",
@@ -202,7 +202,7 @@ def test_moonshot_request_payload_normalizes_langchain_reasoningcontent_blocks()
 
 
 def test_moonshot_request_payload_converts_string_content_items_to_text_blocks():
-    model = MoonshotChatOpenAI(
+    model = ReasoningAwareChatOpenAI(
         model="kimi-k2.6",
         api_key="test-key",
         base_url="https://api.moonshot.cn/v1",

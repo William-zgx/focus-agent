@@ -9,3 +9,5 @@ def test_continuity_diagnostics_run_in_deterministic_eval_workflow():
     assert "-name 'test_handoff_continuity_suite.py'" in workflow
     assert "-name 'test_memory_layered_suite.py'" in workflow
     assert "uv run pytest tests/test_eval_framework.py" in workflow
+    assert '"src/focus_agent/eval/**"' in workflow
+    assert '"src/focus_agent/harness/**"' in workflow

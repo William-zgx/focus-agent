@@ -209,6 +209,6 @@ def test_postgres_branch_decision_update_returns_deduped_existing_event(monkeypa
 
 def test_postgres_schema_registers_branch_decision_migration() -> None:
     versions = [version for version, _migration in _MIGRATIONS]
-    assert SCHEMA_VERSION == 19
-    assert versions[-2:] == [18, 19]
-    assert dict(_MIGRATIONS)[18] is not dict(_MIGRATIONS)[19]
+    assert SCHEMA_VERSION == 20
+    assert versions[-2:] == [19, 20]
+    assert dict(_MIGRATIONS)[19] is not dict(_MIGRATIONS)[20]

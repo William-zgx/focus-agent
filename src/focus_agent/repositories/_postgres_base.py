@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any
@@ -47,9 +46,7 @@ class PostgresMixin:
         kwargs: dict[str, Any] = {}
         if row_factory is not None:
             kwargs["row_factory"] = row_factory
-        module = sys.modules.get(type(self).__module__)
-        psycopg_module = getattr(module, "psycopg", psycopg)
-        with psycopg_module.connect(self.database_uri, **kwargs) as conn:
+        with psycopg.connect(self.database_uri, **kwargs) as conn:
             yield conn
 
     @contextmanager

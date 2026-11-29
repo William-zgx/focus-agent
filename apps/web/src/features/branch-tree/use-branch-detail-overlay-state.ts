@@ -139,21 +139,13 @@ export function useBranchDetailOverlayState({
 			if (!anchorElement || isDetailPinnedRef.current) return;
 			clearBranchDetailHideTimer();
 			const nextStyle = getBranchDetailStyle(anchorElement);
-			const isSameAnchor = detailAnchorRef.current === anchorElement;
 			detailAnchorRef.current = anchorElement;
 			setDetailStyle(nextStyle);
 			setDetailThreadId((current) =>
 				current === node.thread_id ? current : node.thread_id,
 			);
-			if (!isSameAnchor) {
-				updateBranchDetailPosition();
-			}
 		},
-		[
-			clearBranchDetailHideTimer,
-			getBranchDetailStyle,
-			updateBranchDetailPosition,
-		],
+		[clearBranchDetailHideTimer, getBranchDetailStyle],
 	);
 
 	const toggleBranchDetailPinned = useCallback(

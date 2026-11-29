@@ -30,6 +30,7 @@ class _MemoryBackgroundJob:
     last_failed_at: float = 0.0
     dead_lettered_at: float = 0.0
     last_error: str | None = None
+    requeue_requested: bool = False
 
 
 class InMemoryThreadTurnLockBackend:
@@ -130,12 +131,18 @@ class InMemoryBackgroundJobDeduperBackend:
             return True
 
     def enqueue_job(self, spec: BackgroundJobSpec) -> bool:
+        now = time.monotonic()
         with self._lock:
             current = self._jobs.get(spec.key)
             if current is not None:
-                if current.status in {"pending", "running"} and spec.dedupe_policy != "replace":
-                    return False
-                if current.status == "running" and spec.dedupe_policy == "replace":
+                if current.status == "running":
+                    if spec.dedupe_policy != "replace":
+                        return False
+                    current.spec = spec
+                    current.requeue_requested = True
+                    current.updated_at = now
+                    return True
+                if current.status in {"pending", "retrying"} and spec.dedupe_policy != "replace":
                     return False
             self._jobs[spec.key] = _MemoryBackgroundJob(spec=spec, status="pending")
             return True
@@ -180,6 +187,7 @@ class InMemoryBackgroundJobDeduperBackend:
                     attempt=job.attempt,
                 )
                 job.status = "running"
+                job.requeue_requested = False
                 job.claim = claim
                 job.claimed_until = now + ttl
                 job.last_heartbeat_at = now
@@ -211,10 +219,21 @@ class InMemoryBackgroundJobDeduperBackend:
                 and job.status == "running"
                 and job.claimed_until > now
             ):
-                job.status = "succeeded"
-                job.claim = None
-                job.claimed_until = 0.0
-                job.last_error = None
+                if job.requeue_requested:
+                    job.status = "pending"
+                    job.requeue_requested = False
+                    job.attempt = 0
+                    job.claim = None
+                    job.claimed_until = 0.0
+                    job.last_error = None
+                    job.last_failed_at = 0.0
+                    job.dead_lettered_at = 0.0
+                    job.spec = replace(job.spec, run_at=datetime.now(UTC))
+                else:
+                    job.status = "succeeded"
+                    job.claim = None
+                    job.claimed_until = 0.0
+                    job.last_error = None
                 job.updated_at = now
 
     def mark_job_claim_failed(self, key: str, claim: BackgroundJobClaim, error: str) -> None:
@@ -334,6 +353,7 @@ class InMemoryBackgroundJobDeduperBackend:
                 return False
             now = time.monotonic()
             job.status = "pending"
+            job.requeue_requested = False
             job.attempt = 0
             job.claim = None
             job.claimed_until = 0.0

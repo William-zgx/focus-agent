@@ -25,6 +25,7 @@ export type ConfigSection =
 export type PolicyDraftValue = boolean | string;
 
 export type ModelProviderDraft = {
+	draftKey: string;
 	id: string;
 	label: string;
 	backendProvider: string;
@@ -40,6 +41,7 @@ export type ModelProviderDraft = {
 };
 
 export type ModelEntryDraft = {
+	draftKey: string;
 	id: string;
 	label: string;
 	protocol: FocusAgentModelProtocol;
@@ -68,6 +70,7 @@ export type ToolEntryDraft = {
 };
 
 export type ToolProviderDraft = {
+	draftKey: string;
 	id: string;
 	enabled: boolean;
 	order: string;
@@ -129,10 +132,18 @@ function unknownToBoolean(value: unknown) {
 	return Boolean(value);
 }
 
+let draftKeyCounter = 0;
+
+function nextDraftKey(prefix: "model" | "provider"): string {
+	draftKeyCounter += 1;
+	return `${prefix}-draft-${draftKeyCounter}`;
+}
+
 function providerToDraft(
 	provider: FocusAgentAdminConfigProvider,
 ): ModelProviderDraft {
 	return {
+		draftKey: nextDraftKey("provider"),
 		id: provider.id,
 		label: textValue(provider.label),
 		backendProvider: textValue(provider.backend_provider),
@@ -150,6 +161,7 @@ function providerToDraft(
 
 function modelToDraft(model: FocusAgentAdminModelConfigEntry): ModelEntryDraft {
 	return {
+		draftKey: nextDraftKey("model"),
 		id: model.id,
 		label: textValue(model.label),
 		protocol: model.protocol === "system_one" ? "system_one" : "chat",
@@ -297,6 +309,7 @@ function toolProviderToDraft(
 	provider: FocusAgentAdminToolProviderConfig,
 ): ToolProviderDraft {
 	return {
+		draftKey: nextDraftKey("provider"),
 		id: provider.id,
 		enabled: provider.enabled,
 		order:
@@ -391,6 +404,7 @@ export function buildPolicyDraft(
 
 export function emptyModelProviderDraft(): ModelProviderDraft {
 	return {
+		draftKey: nextDraftKey("provider"),
 		id: "",
 		label: "",
 		backendProvider: "",
@@ -408,6 +422,7 @@ export function emptyModelProviderDraft(): ModelProviderDraft {
 
 export function emptyToolProviderDraft(): ToolProviderDraft {
 	return {
+		draftKey: nextDraftKey("provider"),
 		id: "",
 		enabled: true,
 		order: "",

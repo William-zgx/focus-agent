@@ -22,30 +22,6 @@ from .state_schema import (
     AgentStateRecordName,
     GovernanceRecordDescriptor,
 )
-from .state_schema import (
-    BRANCH_STATE_FIELDS as BRANCH_STATE_FIELDS,
-)
-from .state_schema import (
-    CONVERSATION_STATE_FIELDS as CONVERSATION_STATE_FIELDS,
-)
-from .state_schema import (
-    GOVERNANCE_RECORD_MIRROR_KEYS as GOVERNANCE_RECORD_MIRROR_KEYS,
-)
-from .state_schema import (
-    GOVERNANCE_STATE_FIELDS as GOVERNANCE_STATE_FIELDS,
-)
-from .state_schema import (
-    GOVERNANCE_TOP_LEVEL_FIELD_ALLOWLIST as GOVERNANCE_TOP_LEVEL_FIELD_ALLOWLIST,
-)
-from .state_schema import (
-    MEMORY_STATE_FIELDS as MEMORY_STATE_FIELDS,
-)
-from .state_schema import (
-    OBSERVABILITY_STATE_FIELDS as OBSERVABILITY_STATE_FIELDS,
-)
-from .state_schema import (
-    GovernanceMetricExtractor as GovernanceMetricExtractor,
-)
 from .types import (
     ArtifactRef,
     CitationRef,
@@ -85,9 +61,6 @@ class AgentState(TypedDict, total=False):
     # Written by user turns or planning nodes, read by prompt assembly,
     # and safe to merge-import when it remains the active parent goal.
     active_goal: str
-
-    # Backward-compatible legacy plan lines kept until the new context policy lands.
-    active_plan: Annotated[list[str], operator.add]
 
     # Written by context assembly, read only by the model invocation node,
     # and never merge-imported because it is a transient prompt artifact.
@@ -235,7 +208,6 @@ def initial_agent_state() -> AgentState:
         "pinned_items": [],
         "user_constraints": [],
         "active_goal": "",
-        "active_plan": [],
         "assembled_context": "",
         "llm_calls": 0,
         "branch_meta": None,

@@ -120,10 +120,7 @@ export function ToolConfigPanel({
 				</div>
 				<div className="fa-admin-config-card-list">
 					{draft.providers.map((provider, index) => (
-						<div
-							className="fa-admin-config-card"
-							key={`${provider.id}-${index}`}
-						>
+						<div className="fa-admin-config-card" key={provider.draftKey}>
 							<div className="fa-admin-config-card-head">
 								<ToggleControl
 									checked={provider.enabled}

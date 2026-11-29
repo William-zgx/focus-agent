@@ -355,12 +355,12 @@ def test_nightly_report_auto_discovers_default_replay_and_alert_entrypoints(
         "DEFAULT_ALERT_JSON",
         Path("reports/nightly/alerts.json"),
     )
-    monkeypatch.setattr(nightly_regression, "REPO_ROOT", tmp_path)
 
     report = nightly_regression.build_nightly_report(
         memory_eval_json=memory_eval,
         memory_trend_json=memory_trend,
         history_dir=tmp_path / "history",
+        root=tmp_path,
     )
     commands = {command["label"]: command for command in report["commands"]}
 
@@ -440,13 +440,13 @@ def test_nightly_report_auto_discovers_default_candidate_pipeline_and_delta(
         "DEFAULT_PROMOTED_JSONL",
         Path("reports/nightly/memory-context-promoted.jsonl"),
     )
-    monkeypatch.setattr(nightly_regression, "REPO_ROOT", tmp_path)
 
     report = nightly_regression.build_nightly_report(
         memory_eval_json=memory_eval,
         memory_trend_json=memory_trend,
         previous_report_json=previous,
         history_dir=tmp_path / "history",
+        root=tmp_path,
     )
 
     pipeline = report["summary"]["candidate_pipeline"]

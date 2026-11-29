@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from typing import Any
 
 from fastapi import APIRouter, Depends, Request
@@ -68,10 +69,24 @@ from .replay_models import HarnessResumeRequest, HarnessRunRequest
 from .visible_text_stream import VisibleTextStream
 
 router = APIRouter(prefix="/v2", tags=["harness-runs"])
+logger = logging.getLogger("focus_agent.api.harness_runs")
 
 _INTERNAL_MESSAGE_STREAM_NODES = frozenset({"plan", "reflect"})
-_PUBLISHER_PAYLOAD_RESERVED_FIELDS = frozenset({"event_name", "source_node_name", "namespace"})
+_CUSTOM_CHUNK_RESERVED_FIELDS = frozenset({"namespace"})
+_TASK_CHUNK_RESERVED_FIELDS = frozenset({"namespace", "metadata"})
 _task_outcome_event_payload = _streaming_lifecycle._task_outcome_event_payload
+
+
+def _safe_chunk_payload(
+    payload: dict[str, Any],
+    *,
+    reserved_fields: frozenset[str],
+) -> dict[str, Any]:
+    if not reserved_fields.intersection(payload):
+        return payload
+    sanitized = {key: value for key, value in payload.items() if key not in reserved_fields}
+    sanitized["payload"] = payload
+    return sanitized
 
 
 @router.post("/threads/{thread_id:path}/runs/stream")
@@ -421,14 +436,10 @@ async def _produce_run_stream(
             if chunk_type == "custom":
                 mapped_event, mapped_payload = map_custom_payload_to_event(data)
                 canonical = _canonical_custom_event(mapped_event, mapped_payload)
-                event_payload = mapped_payload
-                if _PUBLISHER_PAYLOAD_RESERVED_FIELDS.intersection(event_payload):
-                    event_payload = {
-                        key: value
-                        for key, value in event_payload.items()
-                        if key not in _PUBLISHER_PAYLOAD_RESERVED_FIELDS
-                    }
-                    event_payload["payload"] = mapped_payload
+                event_payload = _safe_chunk_payload(
+                    mapped_payload,
+                    reserved_fields=_CUSTOM_CHUNK_RESERVED_FIELDS,
+                )
                 await publish(canonical, source_node, **event_payload, namespace=namespace)
                 continue
             if chunk_type == "updates":
@@ -447,6 +458,10 @@ async def _produce_run_stream(
                 continue
             if chunk_type == "tasks":
                 task_payload, task_metadata = _task_stream_event_payload(data, chunk_metadata)
+                task_payload = _safe_chunk_payload(
+                    task_payload,
+                    reserved_fields=_TASK_CHUNK_RESERVED_FIELDS,
+                )
                 await publish(
                     "task.update",
                     source_node,
@@ -527,26 +542,18 @@ async def _produce_run_stream(
         )
     except Exception as exc:  # noqa: BLE001
         if succeeded:
+            logger.warning(
+                "Failed to publish post-success stream completion for run %s",
+                run_id,
+                exc_info=True,
+            )
             return
         interrupted = await _streaming_lifecycle._handle_stream_exception(
-            runtime=runtime,
-            chat=chat,
-            run_id=run_id,
-            thread_id=thread_id,
-            user_id=user_id,
-            context=context,
-            branch_meta=branch_meta,
-            trace_correlation=trace_correlation,
+            finalizer=finalizer,
             publish=publish,
             exc=exc,
-            kind=kind,
-            final_payload=payload,
-            initial_message_count=initial_message_count,
-            initial_llm_calls=initial_llm_calls,
-            started_at=started_at,
             handoff_decision=handoff_decision,
             handoff_message=message or _message_text_from_graph_payload(payload),
-            record_harness_turn=_record_harness_turn_and_schedule,
         )
         if interrupted:
             return
@@ -656,24 +663,16 @@ async def _produce_branch_action_run_stream(
         )
     except Exception as exc:  # noqa: BLE001
         if succeeded:
+            logger.warning(
+                "Failed to publish post-success branch-action stream completion for run %s",
+                run_id,
+                exc_info=True,
+            )
             return
         interrupted = await _streaming_lifecycle._handle_stream_exception(
-            runtime=runtime,
-            chat=chat,
-            run_id=run_id,
-            thread_id=thread_id,
-            user_id=user_id,
-            context=context,
-            branch_meta=branch_meta,
-            trace_correlation=trace_correlation,
+            finalizer=finalizer,
             publish=publish,
             exc=exc,
-            kind=kind,
-            final_payload={"messages": input_messages},
-            initial_message_count=initial_message_count,
-            initial_llm_calls=initial_llm_calls,
-            started_at=started_at,
-            record_harness_turn=_record_harness_turn_and_schedule,
         )
         if interrupted:
             return

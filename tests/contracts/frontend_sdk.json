@@ -790,23 +790,16 @@
   "web_sdk_imports": {
     "apps/web/src/android-local-runtime/admin-runtime.ts": [
       "FocusAgentAdminConfig",
-      "FocusAgentCreateUserRequest",
       "FocusAgentUpdateAdminModelConfigRequest",
       "FocusAgentUpdateAdminPolicyConfigRequest",
       "FocusAgentUpdateAdminSkillConfigRequest",
-      "FocusAgentUpdateAdminToolConfigRequest",
-      "FocusAgentUpdateUserRequest",
-      "FocusAgentUpdateUserRolesRequest",
-      "FocusAgentUpdateUserStatusRequest"
+      "FocusAgentUpdateAdminToolConfigRequest"
     ],
     "apps/web/src/android-local-runtime/auth-conversation-runtime.ts": [
-      "FocusAgentAuditEventListResponse",
       "FocusAgentConversationListResponse",
       "FocusAgentConversationSummary",
       "FocusAgentCreateConversationRequest",
-      "FocusAgentSessionListResponse",
-      "FocusAgentUpdateConversationRequest",
-      "FocusAgentUserListResponse"
+      "FocusAgentUpdateConversationRequest"
     ],
     "apps/web/src/android-local-runtime/branch-logic.ts": [
       "BranchTreeNode",
@@ -830,7 +823,6 @@
       "FocusAgentAdminConfig",
       "FocusAgentApplyMergeDecisionRequest",
       "FocusAgentApplyMergeDecisionResponse",
-      "FocusAgentAuditEventListResponse",
       "FocusAgentBranchActionProposal",
       "FocusAgentBranchDecisionConfig",
       "FocusAgentBranchDecisionEvent",
@@ -839,9 +831,7 @@
       "FocusAgentHarnessRunRequest",
       "FocusAgentMergeProposal",
       "FocusAgentModelsResponse",
-      "FocusAgentSessionListResponse",
       "FocusAgentUser",
-      "FocusAgentUserListResponse",
       "ThreadResolution",
       "ThreadStateResponse"
     ],

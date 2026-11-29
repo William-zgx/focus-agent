@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from .models import MemoryKind, MemoryRecord, MemoryScope, MemoryWriteRequest
 from .text import has_correction_signal, memory_text_terms, normalize_memory_text
@@ -63,20 +63,32 @@ def user_preference_topic(text: str) -> str | None:
 
 def merge_duplicate_records(existing: MemoryRecord, incoming: MemoryWriteRequest) -> MemoryRecord:
     now = datetime.now(UTC)
+    existing_updated_at = (
+        existing.updated_at
+        if existing.updated_at.tzinfo is not None
+        else existing.updated_at.replace(tzinfo=UTC)
+    )
+    next_updated_at = max(now, existing_updated_at + timedelta(microseconds=1))
     next_content = incoming.content or existing.content
     next_summary = incoming.summary or existing.summary
-    embedding_update = {}
-    if next_content != existing.content or next_summary != existing.summary:
-        embedding_update = {
-            "embedding_status": "pending",
-            "embedding_model_id": None,
-            "embedding_updated_at": None,
-        }
+    existing_tags = list(existing.tags)
+    incoming_redacted = any(str(tag).casefold() == "redacted" for tag in incoming.tags)
+    replaced_with_clean = (
+        not incoming_redacted
+        and (
+            (bool(incoming.content) and incoming.content != existing.content)
+            or (bool(incoming.summary) and incoming.summary != existing.summary)
+        )
+        and "[redacted]" not in next_content
+        and "[redacted]" not in next_summary
+    )
+    if replaced_with_clean:
+        existing_tags = [tag for tag in existing_tags if str(tag).casefold() != "redacted"]
     merged = existing.model_copy(
         update={
             "content": next_content,
             "summary": next_summary,
-            "tags": sorted(set(existing.tags) | set(incoming.tags)),
+            "tags": sorted(set(existing_tags) | set(incoming.tags)),
             "evidence_refs": sorted(set(existing.evidence_refs) | set(incoming.evidence_refs)),
             "confidence": max(
                 value for value in [existing.confidence, incoming.confidence] if value is not None
@@ -85,8 +97,7 @@ def merge_duplicate_records(existing: MemoryRecord, incoming: MemoryWriteRequest
             else None,
             "importance": max(existing.importance, incoming.importance),
             "promoted_to_main": existing.promoted_to_main or incoming.promoted_to_main,
-            "updated_at": now,
-            **embedding_update,
+            "updated_at": next_updated_at,
         }
     )
     if incoming.semantic_key:
@@ -96,6 +107,15 @@ def merge_duplicate_records(existing: MemoryRecord, incoming: MemoryWriteRequest
     else:
         merged.semantic_key = memory_semantic_key(merged)
     merged.fingerprint = memory_fingerprint(merged)
+    existing_fingerprint = existing.fingerprint or memory_fingerprint(existing)
+    if merged.fingerprint != existing_fingerprint:
+        merged = merged.model_copy(
+            update={
+                "embedding_status": "pending",
+                "embedding_model_id": None,
+                "embedding_updated_at": None,
+            }
+        )
     return merged
 
 

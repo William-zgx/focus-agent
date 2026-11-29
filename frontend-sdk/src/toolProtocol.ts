@@ -270,18 +270,7 @@ function classifyToolProtocolText(
   if (!text) {
     return "visible";
   }
-  if (
-    looksLikeKnownToolMarker(text, knownToolNames) ||
-    looksLikeStructuredToolProtocol(text) ||
-    looksLikeDegradedToolProtocol(text) ||
-    looksLikeStructuredToolCallJson(originalText, knownToolNames) ||
-    INTERNAL_PROCESS_NARRATION_RE.test(text) ||
-    INTERNAL_SEARCH_RESULT_NARRATION_RE.test(text) ||
-    INTERNAL_CONTINUATION_LOOP_RE.test(text) ||
-    INTERNAL_TOOL_DELIBERATION_RE.test(text) ||
-    INTERNAL_TOOL_REFERENCE_FRAGMENT_RE.test(text) ||
-    sanitizeProtocolVisibleText(originalText, knownToolNames) !== originalText
-  ) {
+  if (sanitizeProtocolVisibleText(originalText, knownToolNames) !== originalText) {
     return "internal";
   }
   if (looksLikePotentialTextualToolCallPrefix(text)) {

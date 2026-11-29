@@ -6,6 +6,8 @@ import { useThreadState } from "@/features/thread/use-thread-state";
 import { queryKeys } from "@/shared/query/query-keys";
 import { useFocusAgent } from "@/shared/sdk/focus-agent-provider";
 
+import { attentionCursorKey } from "./attention-panel-state";
+
 export function useThreadAttention(threadId: string) {
 	const { client, ready } = useFocusAgent();
 	const queryClient = useQueryClient();
@@ -22,10 +24,12 @@ export function useThreadAttention(threadId: string) {
 		value: unknown;
 	} | null>(null);
 	const refetch = query.refetch;
+	const isFetching = query.isFetching;
 	useEffect(() => {
 		const previous = previousThreadState.current;
 		previousThreadState.current = { threadId, value: threadState };
 		if (
+			!isFetching &&
 			previous?.threadId === threadId &&
 			previous.value &&
 			threadState &&
@@ -33,7 +37,7 @@ export function useThreadAttention(threadId: string) {
 		) {
 			void refetch();
 		}
-	}, [refetch, threadId, threadState]);
+	}, [isFetching, refetch, threadId, threadState]);
 
 	const reviewed = useMutation({
 		mutationFn: ({
@@ -43,15 +47,29 @@ export function useThreadAttention(threadId: string) {
 			reviewedThreadId: string;
 			cursor: FocusAgentAttentionCursor;
 		}) => client.markThreadAttentionReviewed(reviewedThreadId, { cursor }),
-		onSuccess: (_cursor, variables) =>
-			queryClient.invalidateQueries({
-				queryKey: queryKeys.threadAttention(variables.reviewedThreadId),
-			}),
-		onError: (_error, variables) =>
+		onSettled: (_cursor, _error, variables) =>
 			queryClient.invalidateQueries({
 				queryKey: queryKeys.threadAttention(variables.reviewedThreadId),
 			}),
 	});
+	const cursorKey = attentionCursorKey(query.data?.current_cursor);
+	const previousCursorRef = useRef<{ threadId: string; key: string } | null>(
+		null,
+	);
+	const resetReview = reviewed.reset;
+	useEffect(() => {
+		const previous = previousCursorRef.current;
+		previousCursorRef.current = { threadId, key: cursorKey };
+		if (
+			previous?.threadId === threadId &&
+			previous.key &&
+			cursorKey &&
+			previous.key !== cursorKey
+		) {
+			resetReview();
+		}
+	}, [cursorKey, resetReview, threadId]);
+
 	const markReviewed = useCallback(
 		(cursor: FocusAgentAttentionCursor) =>
 			reviewed.mutateAsync({ reviewedThreadId: threadId, cursor }),

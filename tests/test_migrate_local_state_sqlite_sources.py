@@ -6,7 +6,8 @@ from pathlib import Path
 import pytest
 from langgraph.checkpoint.base import empty_checkpoint
 
-from focus_agent.engine.local_persistence import PersistentSQLiteSaver, PersistentSQLiteStore
+from focus_agent.engine.local_persistence import PersistentSQLiteSaver
+from focus_agent.engine.local_persistence_store import PersistentSQLiteStore
 from focus_agent.migrations.local.applier import run_migration
 from focus_agent.migrations.local.loader import (
     AppStateSinkDiscovery,

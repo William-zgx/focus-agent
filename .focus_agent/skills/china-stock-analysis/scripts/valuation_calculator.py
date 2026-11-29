@@ -2,20 +2,12 @@
 """
 A股估值计算器
 提供DCF、DDM、相对估值等多种估值方法
-
-依赖: pip install pandas numpy
 """
 
 import argparse
 import json
 import sys
 from datetime import datetime
-from importlib.util import find_spec
-
-if find_spec("pandas") is None or find_spec("numpy") is None:
-    print("错误: 请先安装依赖库")
-    print("pip install pandas numpy")
-    sys.exit(1)
 
 
 class ValuationCalculator:
@@ -65,10 +57,11 @@ class ValuationCalculator:
             # 计算历史自由现金流
             fcf_history = []
             for cf in cash_flow[:4]:  # 最近4个季度
-                ocf = self._safe_float(cf.get("经营活动产生的现金流量净额", 0))
-                capex = abs(
-                    self._safe_float(cf.get("购建固定资产、无形资产和其他长期资产支付的现金", 0))
+                ocf = self._safe_float(cf.get("经营活动产生的现金流量净额"))
+                raw_capex = self._safe_float(
+                    cf.get("购建固定资产、无形资产和其他长期资产支付的现金")
                 )
+                capex = abs(raw_capex) if raw_capex is not None else 0.0
                 if ocf is not None:
                     fcf = ocf - capex
                     fcf_history.append(fcf)
@@ -86,7 +79,7 @@ class ValuationCalculator:
             growth_rate = 10  # 默认10%
             if indicators:
                 hist_growth = self._safe_float(indicators[0].get("净利润增长率"))
-                if hist_growth and -50 < hist_growth < 100:
+                if hist_growth is not None and -50 < hist_growth < 100:
                     growth_rate = min(max(hist_growth, 0), 30)  # 限制在0-30%之间
 
             result["calculation"]["预计增长率"] = growth_rate
@@ -95,6 +88,10 @@ class ValuationCalculator:
             r = discount_rate / 100
             g = growth_rate / 100
             tg = terminal_growth / 100
+
+            if r <= tg:
+                result["error"] = "折现率必须大于永续增长率"
+                return result
 
             pv_fcf = 0
             future_fcf = []
@@ -233,9 +230,12 @@ class ValuationCalculator:
             current_pe = self._safe_float(basic_info.get("pe_ttm"))
             current_pb = self._safe_float(basic_info.get("pb"))
 
-            if not current_pe and valuation.get("latest"):
-                current_pe = self._safe_float(valuation["latest"].get("pe"))
-                current_pb = self._safe_float(valuation["latest"].get("pb"))
+            latest_val = valuation.get("latest")
+            if isinstance(latest_val, dict):
+                if current_pe is None:
+                    current_pe = self._safe_float(latest_val.get("pe_ttm", latest_val.get("pe")))
+                if current_pb is None:
+                    current_pb = self._safe_float(latest_val.get("pb"))
 
             result["current_valuation"] = {
                 "PE_TTM": current_pe,
@@ -243,7 +243,9 @@ class ValuationCalculator:
                 "当前价格": price.get("latest_price"),
             }
 
-            pe_percentile = valuation.get("pe_percentile")
+            pe_percentile = valuation.get("pe_ttm_percentile")
+            if pe_percentile is None:
+                pe_percentile = valuation.get("pe_percentile")
             pb_percentile = valuation.get("pb_percentile")
 
             result["comparison"]["PE历史分位数"] = pe_percentile
@@ -258,8 +260,8 @@ class ValuationCalculator:
             # 计算基于历史均值的合理价格
             current_price = price.get("latest_price", 0)
             if (
-                current_pe
-                and pe_percentile
+                current_pe is not None
+                and pe_percentile is not None
                 and pe_percentile > 0
                 and current_price
                 and current_pe > 0

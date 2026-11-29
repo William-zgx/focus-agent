@@ -71,14 +71,22 @@ jobs:
       - name: Validate dry-run deployment binding metadata
         run: |
           mkdir -p reports/release-gate/dry-run
-          python scripts/release_gate.py deployment-binding --output "$DEPLOYMENT_BINDING_JSON"
+          uv run python scripts/release_gate.py deployment-binding --output "$DEPLOYMENT_BINDING_JSON"
 
       - name: Run release gate dry-run
         run: make release-gate RELEASE_GATE_ARGS="--dry-run --report-json reports/release-gate/dry-run/latest.json"
 
       - name: Build dry-run release evidence
         run: |
-          make release-evidence RELEASE_EVIDENCE_ARGS="--dry-run --release-id ${RELEASE_ID:-${GITHUB_SHA::7}} --output-root reports/release-gate/dry-run/evidence --approval-id gha-dry-run-${GITHUB_RUN_ID} --approval-status approved --approval-url ${APPROVAL_URL} --retention-days ${RETENTION_DAYS} --storage-dir ${ARTIFACT_STORAGE_DIR}"
+          uv run python scripts/release_evidence.py \
+            --dry-run \
+            --release-id "${RELEASE_ID:-${GITHUB_SHA::7}}" \
+            --output-root reports/release-gate/dry-run/evidence \
+            --approval-id "gha-dry-run-${GITHUB_RUN_ID}" \
+            --approval-status approved \
+            --approval-url "${APPROVAL_URL}" \
+            --retention-days "${RETENTION_DAYS}" \
+            --storage-dir "${ARTIFACT_STORAGE_DIR}"
 
       - name: Upload dry-run release gate reports
         if: always()
@@ -160,7 +168,7 @@ jobs:
       - name: Validate deployment binding metadata
         run: |
           mkdir -p reports/release-gate
-          python scripts/release_gate.py deployment-binding --output "$DEPLOYMENT_BINDING_JSON"
+          uv run python scripts/release_gate.py deployment-binding --output "$DEPLOYMENT_BINDING_JSON"
 
       - name: Run release gate
         run: make release-gate
@@ -298,7 +306,27 @@ jobs:
           test -n "$RELEASE_ID"
           test -n "$APPROVAL_ID"
           test "$APPROVAL_STATUS" = "approved"
-          make release-evidence RELEASE_EVIDENCE_ARGS="--release-id ${RELEASE_ID} --approval-id ${APPROVAL_ID} --approval-status ${APPROVAL_STATUS} --approval-url ${APPROVAL_URL} --retention-days ${RETENTION_DAYS} --storage-dir ${ARTIFACT_STORAGE_DIR} --readyz-json reports/release-gate/readyz.json --trajectory-stats-json reports/release-gate/trajectory-stats.json --replay-comparisons-json reports/release-gate/replay-comparisons.json --alert-report-json reports/release-gate/alert-report.json --postgres-migration-report-json reports/release-gate/postgres-migration.json --production-smoke-report-json reports/release-gate/production-smoke.json --postgres-ops-report-json reports/release-gate/postgres-ops.json --otel-smoke-report-json reports/release-gate/otel-smoke.json --governance-report-json ${GOVERNANCE_REPORT_JSON} --eval-report-json reports/release-gate/eval-smoke.json --eval-report-json reports/release-gate/eval-observability.json --eval-report-json reports/release-gate/eval-harness-stability.json --eval-report-json reports/release-gate/memory-context-eval.json --baseline-eval-report-json reports/release-gate/baseline-eval-smoke.json"
+          uv run python scripts/release_evidence.py \
+            --release-id "${RELEASE_ID}" \
+            --approval-id "${APPROVAL_ID}" \
+            --approval-status "${APPROVAL_STATUS}" \
+            --approval-url "${APPROVAL_URL}" \
+            --retention-days "${RETENTION_DAYS}" \
+            --storage-dir "${ARTIFACT_STORAGE_DIR}" \
+            --readyz-json reports/release-gate/readyz.json \
+            --trajectory-stats-json reports/release-gate/trajectory-stats.json \
+            --replay-comparisons-json reports/release-gate/replay-comparisons.json \
+            --alert-report-json reports/release-gate/alert-report.json \
+            --postgres-migration-report-json reports/release-gate/postgres-migration.json \
+            --production-smoke-report-json reports/release-gate/production-smoke.json \
+            --postgres-ops-report-json reports/release-gate/postgres-ops.json \
+            --otel-smoke-report-json reports/release-gate/otel-smoke.json \
+            --governance-report-json "${GOVERNANCE_REPORT_JSON}" \
+            --eval-report-json reports/release-gate/eval-smoke.json \
+            --eval-report-json reports/release-gate/eval-observability.json \
+            --eval-report-json reports/release-gate/eval-harness-stability.json \
+            --eval-report-json reports/release-gate/memory-context-eval.json \
+            --baseline-eval-report-json reports/release-gate/baseline-eval-smoke.json
 
       - name: Upload production release gate reports
         if: always()

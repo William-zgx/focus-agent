@@ -7,6 +7,15 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
+from .models import (
+    DisconnectMode,
+    MultitaskStrategy,
+    RunRecord,
+    RunStatus,
+    is_execution_terminal_run_status,
+)
+from .rollback import ROLLBACK_TARGET_METADATA_KEY, CheckpointRollbackTarget
+
 logger = logging.getLogger("focus_agent.harness.runtime")
 
 HARNESS_RUN_RECOVERY_KIND = "harness_run"
@@ -129,8 +138,6 @@ class RunRecoveryMixin:
         await self._await_run_heartbeat(self._cancel_run_heartbeat(record))
 
     async def hydrate(self) -> RunHydrationResult:
-        from .runs import RunStatus, is_execution_terminal_run_status
-
         store = self._store
         list_recoveries = getattr(store, "list_harness_run_recoveries", None)
         requeue = getattr(store, "requeue_harness_run", None)
@@ -189,10 +196,7 @@ class RunRecoveryMixin:
                 result.reconciliation_required.append(record.run_id)
         return result
 
-    def _recovery_record(self, recovery: HarnessRunRecovery):
-        from .rollback import ROLLBACK_TARGET_METADATA_KEY, CheckpointRollbackTarget
-        from .runs import DisconnectMode, MultitaskStrategy, RunRecord, RunStatus
-
+    def _recovery_record(self, recovery: HarnessRunRecovery) -> RunRecord:
         kwargs = dict(recovery.kwargs)
         checkpoint_id = recovery.checkpoint_id or kwargs.get("checkpoint_id")
         if checkpoint_id is not None:
@@ -253,9 +257,11 @@ class RunRecoveryMixin:
             recovery.external_outcome
         )
 
-    async def _require_reconciliation(self, record, error: str | None = None) -> None:
-        from .runs import RunStatus
-
+    async def _require_reconciliation(
+        self,
+        record: RunRecord,
+        error: str | None = None,
+    ) -> None:
         await self.set_status(
             record.run_id,
             RunStatus.RECONCILIATION_REQUIRED,

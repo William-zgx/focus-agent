@@ -8,6 +8,10 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, Field
 
 from focus_agent.core.state import (
+    default_agent_state_slice,
+    slice_agent_state,
+)
+from focus_agent.core.state_schema import (
     BRANCH_STATE_FIELDS,
     CONVERSATION_STATE_FIELDS,
     GOVERNANCE_STATE_FIELDS,
@@ -15,8 +19,6 @@ from focus_agent.core.state import (
     OBSERVABILITY_STATE_FIELDS,
     AgentStateDomain,
     AgentStateKey,
-    default_agent_state_slice,
-    slice_agent_state,
 )
 from focus_agent.core.types import ContextBudget, PromptMode
 
@@ -34,7 +36,6 @@ class ConversationStateSlice(HarnessSchemaModel):
     pinned_items: list[str] = Field(default_factory=list)
     user_constraints: list[Any] = Field(default_factory=list)
     active_goal: str = ""
-    active_plan: list[str] = Field(default_factory=list)
     assembled_context: str = ""
     context_budget: ContextBudget = Field(default_factory=ContextBudget)
     prompt_mode: PromptMode = PromptMode.EXPLORE

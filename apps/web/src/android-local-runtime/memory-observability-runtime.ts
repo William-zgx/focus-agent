@@ -69,7 +69,7 @@ export function localTrajectoryList(
 	const limit = searchParamNumber(searchParams, "limit", 50);
 	const offset = searchParamNumber(searchParams, "offset", 0);
 	const items = Object.values(ctx.state.threads)
-		.map((thread) => ctx.localTrajectorySummary(thread))
+		.map((thread) => localTrajectorySummary(ctx, thread))
 		.sort((left, right) =>
 			String(right.created_at).localeCompare(String(left.created_at)),
 		)
@@ -160,7 +160,7 @@ export function localTrajectoryDetail(
 		(item) => `local-turn-${item.thread_id}` === turnId,
 	);
 	if (!thread) return null;
-	const summary = ctx.localTrajectorySummary(thread);
+	const summary = localTrajectorySummary(ctx, thread);
 	const toolMessages = (thread.messages ?? []).filter(
 		(message) => message.type === "tool",
 	);
@@ -187,7 +187,7 @@ export function localTrajectoryDetail(
 
 export function localTrajectoryStats(ctx: LocalFocusAgentRuntime) {
 	const items = Object.values(ctx.state.threads).map((thread) =>
-		ctx.localTrajectorySummary(thread),
+		localTrajectorySummary(ctx, thread),
 	);
 	const totalToolCalls = items.reduce((sum, item) => sum + item.tool_calls, 0);
 	const totalLlmCalls = items.reduce((sum, item) => sum + item.llm_calls, 0);
@@ -247,7 +247,7 @@ export function localObservabilityOverview(
 		},
 		trajectory_available: true,
 		trajectory_error: null,
-		stats: ctx.localTrajectoryStats(),
+		stats: localTrajectoryStats(ctx),
 	};
 }
 
@@ -342,8 +342,7 @@ export function handleMemory(
 	if (!memoryId && method === "GET") {
 		const limit = searchParamNumber(searchParams, "limit", 50);
 		const offset = searchParamNumber(searchParams, "offset", 0);
-		const items = ctx
-			.localMemoryRecords()
+		const items = localMemoryRecords(ctx)
 			.filter((item) =>
 				searchParams.get("status")
 					? item.status === searchParams.get("status")
@@ -409,9 +408,9 @@ export function handleMemory(
 			error: null,
 		});
 	}
-	const item = ctx
-		.localMemoryRecords()
-		.find((record) => record.memory_id === memoryId);
+	const item = localMemoryRecords(ctx).find(
+		(record) => record.memory_id === memoryId,
+	);
 	if (!item) return errorResponse(404, "Memory record not found.");
 	if (!action && method === "GET") {
 		return jsonResponse({
@@ -482,20 +481,20 @@ export function handleObservability(
 	searchParams: URLSearchParams,
 	init?: RequestInit,
 ): Response {
-	const [resource, subresource, action, nestedAction] = segments;
+	const [resource, subresource, action] = segments;
 	if (resource === "overview" && method === "GET") {
-		return jsonResponse(ctx.localObservabilityOverview(searchParams));
+		return jsonResponse(localObservabilityOverview(ctx, searchParams));
 	}
 	if (resource !== "trajectory") {
 		return errorResponse(404, "Unsupported local observability route.");
 	}
 	if (!subresource && method === "GET") {
-		return jsonResponse(ctx.localTrajectoryList(searchParams));
+		return jsonResponse(localTrajectoryList(ctx, searchParams));
 	}
 	if (subresource === "stats" && method === "GET") {
 		return jsonResponse({
 			filters: Object.fromEntries(searchParams.entries()),
-			stats: ctx.localTrajectoryStats(),
+			stats: localTrajectoryStats(ctx),
 		});
 	}
 	if (
@@ -531,20 +530,17 @@ export function handleObservability(
 			offset: 0,
 		});
 	}
-	const detail = ctx.localTrajectoryDetail(subresource);
+	const detail = localTrajectoryDetail(ctx, subresource);
 	if (!detail) return errorResponse(404, "Trajectory turn not found.");
 	if (!action && method === "GET") {
 		return jsonResponse({ item: detail });
 	}
 	if (action === "replay" && method === "POST") {
 		const body = parseJsonBody(init) as { model?: string | null };
-		return jsonResponse(ctx.localTrajectoryReplay(detail, body.model));
+		return jsonResponse(localTrajectoryReplay(ctx, detail, body.model));
 	}
 	if (action === "promote" && method === "POST") {
-		return jsonResponse(ctx.localTrajectoryPromotion(detail));
-	}
-	if (nestedAction) {
-		return errorResponse(404, "Unsupported local trajectory route.");
+		return jsonResponse(localTrajectoryPromotion(ctx, detail));
 	}
 	return errorResponse(404, "Unsupported local trajectory route.");
 }

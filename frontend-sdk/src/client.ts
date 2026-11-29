@@ -78,15 +78,15 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
 			reject(signal.reason ?? new DOMException("Aborted", "AbortError"));
 			return;
 		}
-		const timeout = setTimeout(resolve, ms);
-		signal?.addEventListener(
-			"abort",
-			() => {
-				clearTimeout(timeout);
-				reject(signal.reason ?? new DOMException("Aborted", "AbortError"));
-			},
-			{ once: true },
-		);
+		const onAbort = () => {
+			clearTimeout(timeout);
+			reject(signal?.reason ?? new DOMException("Aborted", "AbortError"));
+		};
+		const timeout = setTimeout(() => {
+			signal?.removeEventListener("abort", onAbort);
+			resolve();
+		}, ms);
+		signal?.addEventListener("abort", onAbort, { once: true });
 	});
 }
 

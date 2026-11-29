@@ -622,3 +622,35 @@ def test_terminal_cross_loop_status_update_stops_heartbeat_and_finalizes_lease()
         assert result.requeued == []
 
     asyncio.run(scenario())
+
+
+def test_transient_persist_created_failure_does_not_poison_live_run_with_heartbeat():
+    class _FailingPutStore(_RecoveryStore):
+        async def put(self, run_id, **kwargs):
+            del run_id, kwargs
+            raise RuntimeError("transient journal outage")
+
+    async def scenario():
+        store = _FailingPutStore(
+            [],
+            heartbeat_interval_seconds=0.01,
+            heartbeat_ttl_seconds=0.03,
+        )
+        manager = RunManager(store=store)
+
+        created = await manager.create("thread-transient-create")
+        created_or_rejected = await manager.create_or_reject("thread-transient-create-or-reject")
+        await asyncio.sleep(0.04)
+
+        for record in (created, created_or_rejected):
+            assert record.heartbeat_task is None
+            assert record.status is RunStatus.PENDING
+            assert record.error is None
+
+        assert store.heartbeats == []
+        await manager.set_status(created.run_id, RunStatus.RUNNING)
+        await manager.set_status(created.run_id, RunStatus.SUCCESS)
+        assert manager.get(created.run_id).status is RunStatus.SUCCESS
+        await manager.close()
+
+    asyncio.run(scenario())

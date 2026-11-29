@@ -376,7 +376,19 @@ class SQLiteRunJournal:
         return _limit([_row_to_tool_event(row) for row in rows], limit)
 
     async def count_tool_events(self, run_id: str, *, tool_name: str | None = None) -> int:
-        return len(await self.list_tool_events(run_id, tool_name=tool_name))
+        def operation(conn: sqlite3.Connection) -> sqlite3.Row:
+            if tool_name is None:
+                return conn.execute(
+                    "SELECT COUNT(*) AS count FROM tool_events WHERE run_id = ?",
+                    (run_id,),
+                ).fetchone()
+            return conn.execute(
+                "SELECT COUNT(*) AS count FROM tool_events WHERE run_id = ? AND tool_name = ?",
+                (run_id, tool_name),
+            ).fetchone()
+
+        row = await self._run_db(operation)
+        return int(row["count"])
 
     async def snapshot(self, run_id: str) -> dict[str, Any]:
         run = await self.get_run(run_id)

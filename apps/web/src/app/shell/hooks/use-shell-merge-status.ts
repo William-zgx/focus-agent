@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import type { MergeProposalGenerationState } from "@/app/shell/shell-ui-context";
 
@@ -18,7 +18,22 @@ export function useShellMergeProposalState() {
 		};
 	}, []);
 
-	function markMergeProposalPreparing(targetThreadId: string) {
+	const clearMergeProposalState = useCallback((targetThreadId: string) => {
+		if (!targetThreadId) return;
+		const existingTimer = mergeProposalStatusTimersRef.current[targetThreadId];
+		if (existingTimer !== undefined) {
+			window.clearTimeout(existingTimer);
+			delete mergeProposalStatusTimersRef.current[targetThreadId];
+		}
+		setMergeProposalGeneration((current) => {
+			if (!current[targetThreadId]) return current;
+			const next = { ...current };
+			delete next[targetThreadId];
+			return next;
+		});
+	}, []);
+
+	const markMergeProposalPreparing = useCallback((targetThreadId: string) => {
 		if (!targetThreadId) return;
 		const existingTimer = mergeProposalStatusTimersRef.current[targetThreadId];
 		if (existingTimer !== undefined) {
@@ -29,9 +44,9 @@ export function useShellMergeProposalState() {
 			...current,
 			[targetThreadId]: { status: "preparing", showFloating: true },
 		}));
-	}
+	}, []);
 
-	function markMergeProposalReady(targetThreadId: string) {
+	const markMergeProposalReady = useCallback((targetThreadId: string) => {
 		if (!targetThreadId) return;
 		const existingTimer = mergeProposalStatusTimersRef.current[targetThreadId];
 		if (existingTimer !== undefined) {
@@ -58,51 +73,60 @@ export function useShellMergeProposalState() {
 			},
 			2600,
 		);
-	}
+	}, []);
 
-	function markMergeProposalFailed(targetThreadId: string, error: string) {
-		if (!targetThreadId) return;
-		const existingTimer = mergeProposalStatusTimersRef.current[targetThreadId];
-		if (existingTimer !== undefined) {
-			window.clearTimeout(existingTimer);
-			delete mergeProposalStatusTimersRef.current[targetThreadId];
-		}
-		setMergeProposalGeneration((current) => ({
-			...current,
-			[targetThreadId]: { status: "failed", error, showFloating: true },
-		}));
-		mergeProposalStatusTimersRef.current[targetThreadId] = window.setTimeout(
-			() => {
-				setMergeProposalGeneration((current) => {
-					const existing = current[targetThreadId];
-					if (
-						!existing ||
-						existing.status !== "failed" ||
-						!existing.showFloating
-					) {
-						return current;
-					}
-					return {
-						...current,
-						[targetThreadId]: { ...existing, showFloating: false },
-					};
-				});
+	const markMergeProposalFailed = useCallback(
+		(targetThreadId: string, error: string) => {
+			if (!targetThreadId) return;
+			const existingTimer =
+				mergeProposalStatusTimersRef.current[targetThreadId];
+			if (existingTimer !== undefined) {
+				window.clearTimeout(existingTimer);
 				delete mergeProposalStatusTimersRef.current[targetThreadId];
-			},
-			2600,
-		);
-	}
+			}
+			setMergeProposalGeneration((current) => ({
+				...current,
+				[targetThreadId]: { status: "failed", error, showFloating: true },
+			}));
+			mergeProposalStatusTimersRef.current[targetThreadId] = window.setTimeout(
+				() => {
+					setMergeProposalGeneration((current) => {
+						const existing = current[targetThreadId];
+						if (
+							!existing ||
+							existing.status !== "failed" ||
+							!existing.showFloating
+						) {
+							return current;
+						}
+						return {
+							...current,
+							[targetThreadId]: { ...existing, showFloating: false },
+						};
+					});
+					delete mergeProposalStatusTimersRef.current[targetThreadId];
+				},
+				2600,
+			);
+		},
+		[],
+	);
 
-	function isMergeProposalPreparing(targetThreadId: string) {
-		return mergeProposalGeneration[targetThreadId]?.status === "preparing";
-	}
+	const isMergeProposalPreparing = useCallback(
+		(targetThreadId: string) =>
+			mergeProposalGeneration[targetThreadId]?.status === "preparing",
+		[mergeProposalGeneration],
+	);
 
-	function getMergeProposalError(targetThreadId: string) {
-		return mergeProposalGeneration[targetThreadId]?.error ?? null;
-	}
+	const getMergeProposalError = useCallback(
+		(targetThreadId: string) =>
+			mergeProposalGeneration[targetThreadId]?.error ?? null,
+		[mergeProposalGeneration],
+	);
 
 	return {
 		mergeProposalGeneration,
+		clearMergeProposalState,
 		markMergeProposalPreparing,
 		markMergeProposalReady,
 		markMergeProposalFailed,

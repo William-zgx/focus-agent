@@ -2,15 +2,8 @@ import json
 
 from focus_agent.core.state import (
     ALL_AGENT_STATE_FIELDS,
-    BRANCH_STATE_FIELDS,
-    CONVERSATION_STATE_FIELDS,
     GOVERNANCE_RECORD_DESCRIPTORS,
-    GOVERNANCE_RECORD_MIRROR_KEYS,
     GOVERNANCE_RECORD_SCHEMA_VERSION,
-    GOVERNANCE_STATE_FIELDS,
-    GOVERNANCE_TOP_LEVEL_FIELD_ALLOWLIST,
-    MEMORY_STATE_FIELDS,
-    OBSERVABILITY_STATE_FIELDS,
     STATE_DOMAIN_FIELDS,
     AgentState,
     agent_state_record_payloads,
@@ -26,6 +19,15 @@ from focus_agent.core.state import (
     slice_agent_state,
     state_domain_fields,
     state_domains_for_field,
+)
+from focus_agent.core.state_schema import (
+    BRANCH_STATE_FIELDS,
+    CONVERSATION_STATE_FIELDS,
+    GOVERNANCE_RECORD_MIRROR_KEYS,
+    GOVERNANCE_STATE_FIELDS,
+    GOVERNANCE_TOP_LEVEL_FIELD_ALLOWLIST,
+    MEMORY_STATE_FIELDS,
+    OBSERVABILITY_STATE_FIELDS,
 )
 from focus_agent.core.types import (
     ArtifactRef,

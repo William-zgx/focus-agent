@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from collections.abc import Awaitable, Callable
 from typing import Any
 
@@ -8,18 +9,19 @@ from focus_agent.harness.runtime import RunStatus
 from focus_agent.services.chat import ChatService
 
 from ...route_utils.branch_handoff_decisions import mark_branch_handoff_decision_outcome
+from ...route_utils.harness_run_helpers import _journal_method_optional
 from .replay_finalization import _HarnessRunFinalizer
 from .replay_helpers import (
     _close_run_stream,
     _publish_run_event,
-    _record_harness_turn_and_schedule,
     _safe_chat_values,
 )
+
+logger = logging.getLogger("focus_agent.api.harness_runs")
 
 PublishRunEvent = Callable[..., Awaitable[None]]
 SafeChatValues = Callable[..., dict[str, Any]]
 SafeFailedThreadState = Callable[..., dict[str, Any] | None]
-RecordHarnessTurn = Callable[..., None]
 
 
 class _RunEventPublisher:
@@ -41,6 +43,7 @@ class _RunEventPublisher:
         self,
         event_name: str,
         source_node_name: str | None = None,
+        /,
         **data: Any,
     ) -> None:
         self.sequence = await _publish_run_event(
@@ -75,6 +78,16 @@ async def _publish_recovered_stream_outcome(
         thread_id=thread_id,
         default_source_node_name="harness",
     )
+    count_events = _journal_method_optional(runtime, "count_events")
+    if count_events is not None:
+        try:
+            publisher.sequence = int(await count_events(run_id))
+        except Exception:  # noqa: BLE001
+            logger.warning(
+                "Failed to read harness journal sequence for recovered run %s",
+                run_id,
+                exc_info=True,
+            )
     outcome = _task_outcome_event_payload(final_values.get("task_outcome"))
     if error is None:
         thread_state = getattr(response, "thread_state", None)
@@ -173,26 +186,16 @@ async def _handle_cancelled_stream(
 
 async def _handle_stream_exception(
     *,
-    runtime: AppRuntime,
-    chat: ChatService,
-    run_id: str,
-    thread_id: str,
-    user_id: str,
-    context: Any,
-    branch_meta: Any,
-    trace_correlation: Any,
+    finalizer: _HarnessRunFinalizer,
     publish: PublishRunEvent,
     exc: Exception,
-    kind: str,
-    final_payload: Any,
-    initial_message_count: int,
-    initial_llm_calls: int,
-    started_at: Any,
     handoff_decision: Any = None,
     handoff_message: str | None = None,
-    record_harness_turn: RecordHarnessTurn = _record_harness_turn_and_schedule,
+    final_payload: Any = None,
 ) -> bool:
     """Record a failed run and publish ``run.failed``; return True when it was an abort."""
+    runtime = finalizer.runtime
+    run_id = finalizer.run_id
     record = runtime.run_manager.get(run_id)
     if record is not None and record.abort_event.is_set() and _is_cancel_cleanup_exception(exc):
         run_status = RunStatus.INTERRUPTED
@@ -211,23 +214,7 @@ async def _handle_stream_exception(
     if run_status is RunStatus.INTERRUPTED:
         await runtime.run_manager.set_status(run_id, run_status)
         return True
-    finalizer = _HarnessRunFinalizer(
-        runtime=runtime,
-        chat=chat,
-        run_id=run_id,
-        thread_id=thread_id,
-        user_id=user_id,
-        kind=kind,
-        context=context,
-        branch_meta=branch_meta,
-        trace_correlation=trace_correlation,
-        payload=final_payload,
-        initial_message_count=initial_message_count,
-        initial_llm_calls=initial_llm_calls,
-        started_at=started_at,
-        record_harness_turn=record_harness_turn,
-    )
-    finalization = await finalizer.fail(exc, run_status=run_status)
+    finalization = await finalizer.fail(exc, run_status=run_status, payload=final_payload)
     await publish(
         "run.failed",
         error=exc.__class__.__name__,

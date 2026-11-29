@@ -1,11 +1,5 @@
-"""Structured memory models plus compatibility exports for legacy helpers."""
+"""Structured memory models, retrieval, curation, and embedding services."""
 
-from ..storage.import_memory import (
-    branch_memory_namespace,
-    main_conversation_namespace,
-    persist_imported_conclusion,
-    user_profile_memory_namespace,
-)
 from .assembler import build_memory_blocks, render_memory_block, sanitize_memory_text
 from .curator import (
     MemoryCurator,
@@ -82,19 +76,15 @@ __all__ = [
     "MemoryPromotionCandidate",
     "MemorySemanticConflict",
     "RetrievedMemoryBundle",
-    "branch_memory_namespace",
-    "main_conversation_namespace",
     "build_memory_blocks",
     "has_textual_overlap",
     "memory_fingerprint",
     "memory_resolution_key",
     "memory_semantic_key",
     "merge_duplicate_records",
-    "persist_imported_conclusion",
     "render_memory_block",
     "sanitize_memory_text",
     "score_memory_hit",
     "score_memory_importance",
     "user_preference_topic",
-    "user_profile_memory_namespace",
 ]

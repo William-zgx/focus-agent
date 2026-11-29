@@ -210,6 +210,8 @@ def _message_text_from_graph_payload(payload: Any) -> str:
     if isinstance(content, list):
         return " ".join(
             str(item.get("text") or item.get("content") or item)
+            if isinstance(item, dict)
+            else str(item)
             for item in content
             if item is not None
         ).strip()

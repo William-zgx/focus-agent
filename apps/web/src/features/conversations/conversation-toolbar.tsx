@@ -48,8 +48,12 @@ export function ConversationToolbar({
 	const [renameDraft, setRenameDraft] = useState("");
 	const conversations = data?.conversations ?? [];
 	const { isChineseUi, setShellStatus } = useShellUi();
-	const activeConversations = conversations.filter(
-		(conversation) => !conversation.is_archived,
+	const activeConversations = useMemo(
+		() =>
+			(data?.conversations ?? []).filter(
+				(conversation) => !conversation.is_archived,
+			),
+		[data?.conversations],
 	);
 
 	const activeConversation = useMemo(
@@ -100,6 +104,20 @@ export function ConversationToolbar({
 					display: "chat-floating",
 				},
 				{ autoClearMs: 2200 },
+			);
+		} catch (error) {
+			setShellStatus(
+				{
+					tone: "danger",
+					text:
+						error instanceof Error
+							? error.message
+							: isChineseUi
+								? "创建对话失败"
+								: "Failed to create conversation",
+					display: "chat-floating",
+				},
+				{ autoClearMs: 3600 },
 			);
 		} finally {
 			setIsWorking(false);
@@ -165,6 +183,20 @@ export function ConversationToolbar({
 				{ autoClearMs: 2200 },
 			);
 			cancelRenameConversation();
+		} catch (error) {
+			setShellStatus(
+				{
+					tone: "danger",
+					text:
+						error instanceof Error
+							? error.message
+							: isChineseUi
+								? "重命名对话失败"
+								: "Failed to rename conversation",
+					display: "chat-floating",
+				},
+				{ autoClearMs: 3600 },
+			);
 		} finally {
 			setIsWorking(false);
 		}
@@ -223,6 +255,24 @@ export function ConversationToolbar({
 					{ autoClearMs: 2200 },
 				);
 			}
+		} catch (error) {
+			setShellStatus(
+				{
+					tone: "danger",
+					text:
+						error instanceof Error
+							? error.message
+							: conversation.is_archived
+								? isChineseUi
+									? "恢复对话失败"
+									: "Failed to restore conversation"
+								: isChineseUi
+									? "归档对话失败"
+									: "Failed to archive conversation",
+					display: "chat-floating",
+				},
+				{ autoClearMs: 3600 },
+			);
 		} finally {
 			setIsWorking(false);
 		}

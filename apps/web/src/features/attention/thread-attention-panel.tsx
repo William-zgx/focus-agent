@@ -3,11 +3,26 @@ import type {
 	FocusAgentAttentionSnapshot,
 } from "@focus-agent/web-sdk";
 import { FocusAgentRequestError } from "@focus-agent/web-sdk";
-import { memo, useRef, useState } from "react";
+import { memo, useEffect, useState } from "react";
 import type { ThreadLinks } from "@/entities/messages/message-branch-import-card";
 import { branchActionCardDomId } from "@/entities/messages/message-list-branch-action-card";
 import { Badge, Button } from "@/shared/ui/primitives";
 
+import {
+	buildAttentionItemKeys,
+	buildDiffMetrics,
+	buildEvidenceItemKeys,
+	captureDismissedState,
+	capturePostReviewDismissedState,
+	type DismissedAttentionState,
+	filterRemainingOpenItems,
+	hasDiff,
+	reconcileDismissedState,
+	resolveAttentionPanelOpen,
+	selectVisibleEvidence,
+	shouldDisplayAttention,
+	shouldReopenAfterDismissal,
+} from "./attention-panel-state";
 import { useThreadAttention } from "./use-thread-attention";
 
 export type AttentionView = "focus" | "audit";
@@ -34,16 +49,6 @@ const ATTENTION_KIND_LABELS: Record<string, [string, string]> = {
 	run: ["运行记录", "Run"],
 };
 
-function hasDiff(snapshot: FocusAgentAttentionSnapshot) {
-	return Boolean(
-		snapshot.diff.frontier_missing ||
-			snapshot.diff.new_message_count ||
-			snapshot.diff.new_outcome_count ||
-			snapshot.diff.action_transition_count ||
-			snapshot.diff.highlights.length,
-	);
-}
-
 function itemKindLabel(kind: string, isChineseUi: boolean) {
 	const label = ATTENTION_KIND_LABELS[kind];
 	if (label) return label[isChineseUi ? 0 : 1];
@@ -67,10 +72,11 @@ function AttentionItems({
 	items: FocusAgentAttentionItem[];
 	isChineseUi: boolean;
 }) {
+	const itemKeys = buildAttentionItemKeys(items);
 	return (
 		<ul className="fa-attention-items">
-			{items.map((item) => (
-				<li key={`${item.kind}:${item.source_id}:${item.status}`}>
+			{items.map((item, index) => (
+				<li key={itemKeys[index]}>
 					<span className="fa-attention-item-kind">
 						{itemKindLabel(item.kind, isChineseUi)}
 					</span>
@@ -91,6 +97,7 @@ function ThreadAttentionPanelComponent({
 	const {
 		data,
 		error,
+		isFetching,
 		isLoading,
 		refetch,
 		markReviewed,
@@ -98,95 +105,49 @@ function ThreadAttentionPanelComponent({
 		isReviewing,
 	} = useThreadAttention(threadId);
 	const [openOverride, setOpenOverride] = useState<boolean | null>(null);
-	const [dismissedRevision, setDismissedRevision] = useState<string | null>(
-		null,
-	);
+	const [initialDiff, setInitialDiff] = useState<boolean | null>(null);
+	const [dismissedState, setDismissedState] =
+		useState<DismissedAttentionState | null>(null);
+
+	useEffect(() => {
+		if (data && !isFetching && initialDiff === null) {
+			setInitialDiff(hasDiff(data));
+		}
+	}, [data, initialDiff, isFetching]);
+
+	useEffect(() => {
+		if (!data || openOverride !== false || !dismissedState) return;
+		if (shouldReopenAfterDismissal(data, dismissedState)) return;
+		setDismissedState((current) => reconcileDismissedState(current, data));
+	}, [data, dismissedState, openOverride]);
 
 	const changed = data ? hasDiff(data) : false;
-	const initialDiffRef = useRef<boolean | null>(null);
-	if (data && initialDiffRef.current === null) {
-		initialDiffRef.current = changed;
-	}
-	const hasResumeValue = Boolean(
-		data &&
-			(data.resume.goal ||
-				data.resume.decisions.length ||
-				data.resume.open_items.length ||
-				data.resume.next_action),
-	);
-	const shouldDisplay = Boolean(
-		data && (data.policy.level !== "quiet" || changed || hasResumeValue),
-	);
-	const defaultOpen = Boolean(
-		data &&
-			shouldDisplay &&
-			(data.policy.level !== "quiet" ||
-				(initialDiffRef.current && changed) ||
-				data.resume.decisions.length ||
-				data.resume.open_items.length),
-	);
-	const shouldForceOpen =
-		data?.diff.frontier_missing ||
-		data?.diff.new_failed_outcome_count ||
-		data?.diff.action_transition_count ||
-		data?.policy.level !== "quiet";
-	const attentionRevision = data
-		? [
-				data.policy.level,
-				data.diff.new_failed_outcome_count,
-				data.diff.action_transition_count,
-				data.diff.frontier_missing,
-				...data.resume.open_items.map(
-					(item) => `${item.kind}:${item.source_id}`,
-				),
-			].join(":")
-		: "";
-	let isOpen = openOverride ?? defaultOpen;
-	if (
-		openOverride === false &&
-		shouldForceOpen &&
-		attentionRevision !== dismissedRevision
-	) {
-		isOpen = true;
-	}
+	const shouldDisplay = data ? shouldDisplayAttention(data) : false;
+	const isOpen = data
+		? resolveAttentionPanelOpen(data, {
+				openOverride,
+				initialDiff,
+				dismissedState,
+			})
+		: false;
 	const setOpen = (open: boolean) => {
-		if (!open) setDismissedRevision(attentionRevision);
+		if (!open && data) {
+			setDismissedState(captureDismissedState(data));
+		}
 		setOpenOverride(open);
 	};
-	const remainingOpenItems = (data?.resume.open_items ?? []).filter(
-		(item) =>
-			!data?.resume.next_action ||
-			item.kind !== data.resume.next_action.kind ||
-			item.source_id !== data.resume.next_action.source_id ||
-			item.status !== data.resume.next_action.status,
-	);
-	const visibleEvidence = (data?.resume.evidence ?? []).filter(
-		(evidence) => evidence.thread_id !== threadId || evidence.action_id,
-	);
-	const diffMetrics = data
-		? [
-				data.diff.new_message_count
-					? isChineseUi
-						? `${data.diff.new_message_count} 条新消息`
-						: `${data.diff.new_message_count} new messages`
-					: "",
-				data.diff.new_outcome_count
-					? isChineseUi
-						? `${data.diff.new_outcome_count} 个工具结果`
-						: `${data.diff.new_outcome_count} tool outcomes`
-					: "",
-				data.diff.new_failed_outcome_count
-					? isChineseUi
-						? `${data.diff.new_failed_outcome_count} 个失败`
-						: `${data.diff.new_failed_outcome_count} failed`
-					: "",
-				data.diff.action_transition_count
-					? isChineseUi
-						? `${data.diff.action_transition_count} 个状态变化`
-						: `${data.diff.action_transition_count} status changes`
-					: "",
-			].filter(Boolean)
+	const remainingOpenItems = data
+		? filterRemainingOpenItems(data.resume.open_items, data.resume.next_action)
 		: [];
+	const visibleEvidence = data
+		? selectVisibleEvidence(
+				data.resume.evidence,
+				threadId,
+				Boolean(threadLinks),
+			)
+		: [];
+	const evidenceKeys = buildEvidenceItemKeys(visibleEvidence);
+	const diffMetrics = data ? buildDiffMetrics(data, isChineseUi) : [];
 
 	const viewToggle = (
 		<Button
@@ -350,14 +311,14 @@ function ThreadAttentionPanelComponent({
 				</div>
 			) : null}
 
-			{visibleEvidence.length > 0 && threadLinks ? (
+			{visibleEvidence.length > 0 ? (
 				<div className="fa-attention-evidence">
-					{visibleEvidence.map((evidence) => (
+					{visibleEvidence.map((evidence, index) => (
 						<Button
-							key={`${evidence.kind}:${evidence.source_id}`}
+							key={evidenceKeys[index]}
 							onClick={() => {
 								if (evidence.thread_id !== threadId) {
-									threadLinks.open(evidence.thread_id);
+									threadLinks?.open(evidence.thread_id);
 									return;
 								}
 								setOpen(false);
@@ -397,9 +358,13 @@ function ThreadAttentionPanelComponent({
 				<Button
 					disabled={isReviewing}
 					onClick={async () => {
+						const snapshotToReview = data;
 						try {
-							await markReviewed(data.current_cursor);
-							setOpen(false);
+							await markReviewed(snapshotToReview.current_cursor);
+							setDismissedState(
+								capturePostReviewDismissedState(snapshotToReview),
+							);
+							setOpenOverride(false);
 						} catch {
 							// The mutation exposes the error while keeping the snapshot visible.
 						}

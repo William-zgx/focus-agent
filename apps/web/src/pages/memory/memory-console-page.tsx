@@ -96,14 +96,6 @@ export function MemoryConsolePage() {
 		[kind, rootThreadId, status, visibility],
 	);
 	const filtersKey = JSON.stringify(request);
-	const auditRequest = useMemo(
-		() =>
-			selectedMemoryId
-				? { memory_id: selectedMemoryId, limit: 30 }
-				: { limit: 30 },
-		[selectedMemoryId],
-	);
-	const auditFiltersKey = JSON.stringify(auditRequest);
 	const candidateRequest = useMemo(
 		() => ({
 			status: candidateStatus || undefined,
@@ -118,6 +110,18 @@ export function MemoryConsolePage() {
 		queryFn: () => client.listMemoryRecords(request),
 		enabled: ready,
 	});
+	const memories = memoryQuery.data?.items ?? [];
+	const selected =
+		memories.find((item) => item.memory_id === selectedMemoryId) ??
+		memories[0] ??
+		null;
+	const activeMemoryId = selected?.memory_id ?? null;
+	const auditRequest = useMemo(
+		() =>
+			activeMemoryId ? { memory_id: activeMemoryId, limit: 30 } : { limit: 30 },
+		[activeMemoryId],
+	);
+	const auditFiltersKey = JSON.stringify(auditRequest);
 	const auditQuery = useQuery({
 		queryKey: queryKeys.memoryAudit(auditFiltersKey),
 		queryFn: () => client.listMemoryAuditEvents(auditRequest),
@@ -141,11 +145,6 @@ export function MemoryConsolePage() {
 		},
 	});
 
-	const memories = memoryQuery.data?.items ?? [];
-	const selected =
-		memories.find((item) => item.memory_id === selectedMemoryId) ??
-		memories[0] ??
-		null;
 	const auditItems = auditQuery.data?.items ?? [];
 	const candidates = candidatesQuery.data?.items ?? [];
 
@@ -154,7 +153,7 @@ export function MemoryConsolePage() {
 			<section className="fa-trajectory-workbench-header">
 				<div className="fa-trajectory-workbench-header-copy">
 					<p className="fa-trajectory-workbench-eyebrow">
-						{isChineseUi ? "Canonical Memory" : "Canonical Memory"}
+						{isChineseUi ? "规范记忆" : "Canonical Memory"}
 					</p>
 					<div className="fa-trajectory-workbench-heading">
 						<h1>

@@ -29,10 +29,10 @@ from .coordination_models import (
     ThreadTurnLockBackend,
 )
 from .coordination_postgres import (
-    PostgresBackgroundJobDeduperBackend,
     PostgresRateLimitBackend,
     PostgresThreadTurnLockBackend,
 )
+from .coordination_postgres_jobs import PostgresBackgroundJobDeduperBackend
 
 
 def create_in_memory_coordination_backend() -> CoordinationBackend:

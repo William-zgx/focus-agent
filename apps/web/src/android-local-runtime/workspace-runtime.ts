@@ -13,7 +13,7 @@ export function workspaceFiles(
 export function workspaceBaseFiles(
 	ctx: LocalFocusAgentRuntime,
 ): Record<string, string> {
-	ctx.state.workspaceBaseFiles ??= clone(ctx.workspaceFiles());
+	ctx.state.workspaceBaseFiles ??= clone(workspaceFiles(ctx));
 	return ctx.state.workspaceBaseFiles;
 }
 
@@ -45,8 +45,8 @@ export function localPatchFromMessage(
 ): string {
 	const fenced = message.match(/```(?:diff|patch)?\s*([\s\S]*?)```/i)?.[1];
 	if (fenced?.includes("diff --git")) return fenced.trim();
-	const target = ctx.localWorkspacePathFromMessage(message) ?? "README.md";
-	const normalizedTarget = ctx.normalizeWorkspacePath(target) ?? "README.md";
+	const target = localWorkspacePathFromMessage(ctx, message) ?? "README.md";
+	const normalizedTarget = normalizeWorkspacePath(ctx, target) ?? "README.md";
 	return [
 		`diff --git a/${normalizedTarget} b/${normalizedTarget}`,
 		`--- a/${normalizedTarget}`,
@@ -81,9 +81,9 @@ export function workspaceFileEntries(
 	ctx: LocalFocusAgentRuntime,
 	pathValue: unknown = ".",
 ) {
-	const path = ctx.normalizeWorkspacePath(pathValue) ?? ".";
+	const path = normalizeWorkspacePath(ctx, pathValue) ?? ".";
 	const prefix = path === "." ? "" : `${path.replace(/\/$/, "")}/`;
-	return Object.entries(ctx.workspaceFiles())
+	return Object.entries(workspaceFiles(ctx))
 		.filter(
 			([filePath]) =>
 				path === "." || filePath === path || filePath.startsWith(prefix),
@@ -131,9 +131,9 @@ export function workspaceDiff(
 	ctx: LocalFocusAgentRuntime,
 	pathspec?: unknown,
 ): string {
-	const normalizedPathspec = ctx.normalizeWorkspacePath(pathspec ?? ".");
-	const baseFiles = ctx.workspaceBaseFiles();
-	const currentFiles = ctx.workspaceFiles();
+	const normalizedPathspec = normalizeWorkspacePath(ctx, pathspec ?? ".");
+	const baseFiles = workspaceBaseFiles(ctx);
+	const currentFiles = workspaceFiles(ctx);
 	const allPaths = [
 		...new Set([...Object.keys(baseFiles), ...Object.keys(currentFiles)]),
 	].sort();
@@ -146,15 +146,15 @@ export function workspaceDiff(
 				path.startsWith(`${normalizedPathspec}/`),
 		)
 		.map((path) =>
-			ctx.fileDiff(path, baseFiles[path] ?? "", currentFiles[path] ?? ""),
+			fileDiff(ctx, path, baseFiles[path] ?? "", currentFiles[path] ?? ""),
 		)
 		.filter(Boolean)
 		.join("\n");
 }
 
 export function workspaceStatusEntries(ctx: LocalFocusAgentRuntime): string[] {
-	const baseFiles = ctx.workspaceBaseFiles();
-	const currentFiles = ctx.workspaceFiles();
+	const baseFiles = workspaceBaseFiles(ctx);
+	const currentFiles = workspaceFiles(ctx);
 	const allPaths = [
 		...new Set([...Object.keys(baseFiles), ...Object.keys(currentFiles)]),
 	].sort();
@@ -181,12 +181,13 @@ export function applyPatchToWorkspace(
 	const fileSections = patch.split(/^diff --git /m).filter(Boolean);
 	for (const rawSection of fileSections) {
 		const section = `diff --git ${rawSection}`;
-		const path = ctx.normalizeWorkspacePath(
+		const path = normalizeWorkspacePath(
+			ctx,
 			section.match(/^\+\+\+ b\/(.+)$/m)?.[1],
 		);
 		if (!path || path === ".")
 			throw new Error("Patch path must stay inside workspace root.");
-		const original = ctx.workspaceFiles()[path] ?? "";
+		const original = workspaceFiles(ctx)[path] ?? "";
 		const originalLines = original.split("\n");
 		const outputLines: string[] = [];
 		let cursor = 0;
@@ -217,7 +218,7 @@ export function applyPatchToWorkspace(
 			}
 		}
 		outputLines.push(...originalLines.slice(cursor));
-		ctx.workspaceFiles()[path] =
+		workspaceFiles(ctx)[path] =
 			`${outputLines.join("\n").replace(/\n+$/u, "")}\n`;
 		changedFiles.push(path);
 	}

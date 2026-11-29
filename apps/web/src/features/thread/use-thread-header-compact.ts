@@ -68,44 +68,57 @@ export function useThreadHeaderCompact(
 ) {
 	useLayoutEffect(() => {
 		let frameId = 0;
+		let cancelled = false;
+		let isRecomputing = false;
+		let mutationObserver: MutationObserver | null = null;
 
 		function recomputeCompact() {
+			if (cancelled || isRecomputing) return;
 			const container = actionsRef.current;
 			if (!container) return;
-			const compactButtons = getCompactButtons(container);
-			container.classList.remove("is-compact");
-			for (const button of compactButtons) {
-				syncTooltipText(button, button.dataset.defaultTooltip);
-			}
-			const truncatedButtons = new Set(
-				compactButtons.filter((button) => buttonLabelIsTruncated(button)),
-			);
-			const hasTruncatedLabel = compactButtons.some(
-				(button) =>
-					truncatedButtons.has(button) && !buttonAllowsLabelTruncation(button),
-			);
-			const shouldHideLabel =
-				actionGroupsNeedCompact(container) ||
-				compactButtonsAreClipped(container, compactButtons) ||
-				hasTruncatedLabel;
-			container.classList.toggle("is-compact", shouldHideLabel);
-			for (const button of compactButtons) {
-				const tooltip =
-					button.dataset.fullLabel || button.getAttribute("aria-label") || "";
-				const shouldUseFullLabel =
-					shouldHideLabel ||
-					(buttonAllowsLabelTruncation(button) && truncatedButtons.has(button));
-				if (shouldUseFullLabel && tooltip) {
-					syncTooltipText(button, tooltip);
-				} else if (button.dataset.defaultTooltip || button.title) {
+			isRecomputing = true;
+			try {
+				const compactButtons = getCompactButtons(container);
+				container.classList.remove("is-compact");
+				for (const button of compactButtons) {
 					syncTooltipText(button, button.dataset.defaultTooltip);
-				} else {
-					syncTooltipText(button, undefined);
 				}
+				const truncatedButtons = new Set(
+					compactButtons.filter((button) => buttonLabelIsTruncated(button)),
+				);
+				const hasTruncatedLabel = compactButtons.some(
+					(button) =>
+						truncatedButtons.has(button) &&
+						!buttonAllowsLabelTruncation(button),
+				);
+				const shouldHideLabel =
+					actionGroupsNeedCompact(container) ||
+					compactButtonsAreClipped(container, compactButtons) ||
+					hasTruncatedLabel;
+				container.classList.toggle("is-compact", shouldHideLabel);
+				for (const button of compactButtons) {
+					const tooltip =
+						button.dataset.fullLabel || button.getAttribute("aria-label") || "";
+					const shouldUseFullLabel =
+						shouldHideLabel ||
+						(buttonAllowsLabelTruncation(button) &&
+							truncatedButtons.has(button));
+					if (shouldUseFullLabel && tooltip) {
+						syncTooltipText(button, tooltip);
+					} else if (button.dataset.defaultTooltip || button.title) {
+						syncTooltipText(button, button.dataset.defaultTooltip);
+					} else {
+						syncTooltipText(button, undefined);
+					}
+				}
+			} finally {
+				mutationObserver?.takeRecords();
+				isRecomputing = false;
 			}
 		}
 
 		function scheduleRecomputeCompact() {
+			if (cancelled || isRecomputing) return;
 			window.cancelAnimationFrame(frameId);
 			frameId = window.requestAnimationFrame(() => {
 				recomputeCompact();
@@ -124,7 +137,7 @@ export function useThreadHeaderCompact(
 		if (header instanceof HTMLElement) {
 			observer.observe(header);
 		}
-		const mutationObserver = new MutationObserver(() => {
+		mutationObserver = new MutationObserver(() => {
 			scheduleRecomputeCompact();
 		});
 		mutationObserver.observe(container, {
@@ -136,11 +149,14 @@ export function useThreadHeaderCompact(
 		});
 		window.addEventListener("resize", scheduleRecomputeCompact);
 		document.fonts?.ready?.then(() => {
-			scheduleRecomputeCompact();
+			if (!cancelled) {
+				scheduleRecomputeCompact();
+			}
 		});
 		return () => {
+			cancelled = true;
 			observer.disconnect();
-			mutationObserver.disconnect();
+			mutationObserver?.disconnect();
 			window.cancelAnimationFrame(frameId);
 			window.removeEventListener("resize", scheduleRecomputeCompact);
 		};

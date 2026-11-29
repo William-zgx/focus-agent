@@ -12,8 +12,8 @@ from focus_agent.engine.local_persistence import (
     PersistentInMemorySaver,
     PersistentInMemoryStore,
     PersistentSQLiteSaver,
-    PersistentSQLiteStore,
 )
+from focus_agent.engine.local_persistence_store import PersistentSQLiteStore
 from focus_agent.engine.runtime_persistence import _create_local_fallback_persistence
 
 _HMAC_KEY = "local-graph-persistence-test-key-32-chars"

@@ -2,8 +2,6 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from langgraph.config import get_stream_writer  # noqa: F401
-
 from ..core.types import ContextBudget
 from .tool_cache import ToolResultCacheStore, build_cache_scope_key, invalidate_after_side_effect
 from .tool_execution import execute_single

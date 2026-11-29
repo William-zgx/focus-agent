@@ -1,27 +1,8 @@
 from __future__ import annotations
 
-import importlib
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
-if TYPE_CHECKING:
-    from focus_agent.api.contract_models.admin_config import (
-        AdminConfigModelSectionResponse,
-        AdminConfigPolicySectionResponse,
-        AdminConfigResponse,
-        AdminConfigSkillResponse,
-        AdminConfigSkillSectionResponse,
-        AdminConfigSystemSectionResponse,
-        AdminConfigToolResponse,
-        AdminConfigToolSectionResponse,
-        AdminConfigValueResponse,
-        AdminModelConfigUpdateRequest,
-        AdminPolicyConfigUpdateRequest,
-        AdminSkillConfigUpdateRequest,
-        AdminToolConfigUpdateRequest,
-    )
-
-from focus_agent.capabilities.tool_registry import build_tool_registry as build_tool_registry
 from focus_agent.config import (
     ModelCatalogConfig,
     ModelCatalogValidationError,
@@ -41,6 +22,26 @@ from .admin_config_fields import (
     _SENSITIVE_FIELD_NAMES,
     _SYSTEM_FIELD_SPECS,
     ConfigFieldSpec,
+)
+from .admin_config_models import (
+    AdminConfigModelResponse,
+    AdminConfigModelSectionResponse,
+    AdminConfigPolicySectionResponse,
+    AdminConfigProviderResponse,
+    AdminConfigResponse,
+    AdminConfigSkillRefreshResponse,
+    AdminConfigSkillResponse,
+    AdminConfigSkillSectionResponse,
+    AdminConfigSkillSourceResponse,
+    AdminConfigSystemSectionResponse,
+    AdminConfigToolProviderResponse,
+    AdminConfigToolResponse,
+    AdminConfigToolSectionResponse,
+    AdminConfigValueResponse,
+    AdminModelConfigUpdateRequest,
+    AdminPolicyConfigUpdateRequest,
+    AdminSkillConfigUpdateRequest,
+    AdminToolConfigUpdateRequest,
 )
 
 _configured_env_value = _admin_config_io._configured_env_value
@@ -85,10 +86,6 @@ _SKILL_SEMANTIC_MATCH_THRESHOLD_ENV = "SKILL_SEMANTIC_MATCH_THRESHOLD"
 _SKILL_DISABLED_IDS_ENV = "SKILL_DISABLED_IDS"
 
 
-def _admin_config_contracts():
-    return importlib.import_module("focus_agent.api.contract_models.admin_config")
-
-
 class AdminConfigError(ValueError):
     """Raised when an administrator submits an invalid configuration payload."""
 
@@ -100,8 +97,7 @@ def read_admin_config(
     updated_by: str | None = None,
 ) -> AdminConfigResponse:
     settings = runtime.settings
-    contracts = _admin_config_contracts()
-    return contracts.AdminConfigResponse(
+    return AdminConfigResponse(
         models=_build_model_section(settings),
         tools=_build_tool_section(settings),
         skills=_build_skill_section(runtime),
@@ -349,14 +345,13 @@ def _build_model_section(settings: Any) -> AdminConfigModelSectionResponse:
     catalog = getattr(settings, "model_catalog", ModelCatalogConfig())
     env = _settings_env(settings)
     source = _source_response(_model_catalog_path(settings))
-    contracts = _admin_config_contracts()
-    return contracts.AdminConfigModelSectionResponse(
+    return AdminConfigModelSectionResponse(
         source=source,
         default_model=getattr(settings, "model", None) or catalog.default_model,
         helper_model=getattr(settings, "helper_model", None) or catalog.helper_model,
         model_choices=list(getattr(settings, "model_choices", ()) or catalog.model_choices),
         providers=[
-            contracts.AdminConfigProviderResponse(
+            AdminConfigProviderResponse(
                 id=provider.id,
                 label=provider.label,
                 backend_provider=provider.backend_provider,
@@ -376,7 +371,7 @@ def _build_model_section(settings: Any) -> AdminConfigModelSectionResponse:
             for provider in catalog.providers
         ],
         models=[
-            contracts.AdminConfigModelResponse(
+            AdminConfigModelResponse(
                 id=model.id,
                 label=model.label,
                 protocol=model.protocol,
@@ -399,8 +394,7 @@ def _build_model_section(settings: Any) -> AdminConfigModelSectionResponse:
 
 def _build_tool_section(settings: Any) -> AdminConfigToolSectionResponse:
     catalog = getattr(settings, "tool_catalog", ToolCatalogConfig())
-    contracts = _admin_config_contracts()
-    return contracts.AdminConfigToolSectionResponse(
+    return AdminConfigToolSectionResponse(
         source=_source_response(_tool_catalog_path(settings)),
         tools=[
             _tool_response(name, getattr(catalog, name), catalog.metadata_overlay_for(name))
@@ -408,7 +402,7 @@ def _build_tool_section(settings: Any) -> AdminConfigToolSectionResponse:
             if hasattr(catalog, name)
         ],
         providers=[
-            contracts.AdminConfigToolProviderResponse(
+            AdminConfigToolProviderResponse(
                 id=provider.id,
                 enabled=provider.enabled,
                 order=provider.order,
@@ -424,8 +418,7 @@ def _build_skill_section(runtime: AppRuntime) -> AdminConfigSkillSectionResponse
     settings = runtime.settings
     registry = _skill_registry_for_response(runtime)
     skills = registry.all_skills()
-    contracts = _admin_config_contracts()
-    return contracts.AdminConfigSkillSectionResponse(
+    return AdminConfigSkillSectionResponse(
         source=_source_response(_local_env_path(settings)),
         enabled=bool(getattr(settings, "skills_enabled", True)),
         install_directory=_source_response(
@@ -444,7 +437,7 @@ def _build_skill_section(runtime: AppRuntime) -> AdminConfigSkillSectionResponse
         source_locations=list(getattr(settings, "skill_source_locations", ()) or ()),
         trusted_sources=list(getattr(settings, "skill_trusted_sources", ()) or ()),
         sources=[
-            contracts.AdminConfigSkillSourceResponse(
+            AdminConfigSkillSourceResponse(
                 source_id=str(source.get("source_id") or ""),
                 source_type=str(source.get("source_type") or ""),
                 label=str(source.get("label") or source.get("source_id") or ""),
@@ -458,7 +451,7 @@ def _build_skill_section(runtime: AppRuntime) -> AdminConfigSkillSectionResponse
         catalog=[_skill_response(skill, registry=registry) for skill in skills],
         semantic_match_enabled=bool(getattr(settings, "skill_semantic_match_enabled", True)),
         semantic_match_threshold=float(getattr(settings, "skill_semantic_match_threshold", 0.22)),
-        refresh=contracts.AdminConfigSkillRefreshResponse(
+        refresh=AdminConfigSkillRefreshResponse(
             available=True,
             refreshed=False,
             count=len(skills),
@@ -468,16 +461,14 @@ def _build_skill_section(runtime: AppRuntime) -> AdminConfigSkillSectionResponse
 
 
 def _build_policy_section(settings: Any) -> AdminConfigPolicySectionResponse:
-    contracts = _admin_config_contracts()
-    return contracts.AdminConfigPolicySectionResponse(
+    return AdminConfigPolicySectionResponse(
         source=_source_response(_local_env_path(settings)),
         items=[_value_response(settings, spec, editable=True) for spec in _POLICY_FIELD_SPECS],
     )
 
 
 def _build_system_section(settings: Any) -> AdminConfigSystemSectionResponse:
-    contracts = _admin_config_contracts()
-    return contracts.AdminConfigSystemSectionResponse(
+    return AdminConfigSystemSectionResponse(
         source=_source_response(_local_env_path(settings)),
         items=[
             _value_response(
@@ -503,8 +494,7 @@ def _value_response(
     if sensitive:
         configured = bool(value)
         value = None
-    contracts = _admin_config_contracts()
-    return contracts.AdminConfigValueResponse(
+    return AdminConfigValueResponse(
         key=spec.key,
         env_key=spec.env_key,
         label=spec.label,
@@ -534,8 +524,7 @@ def _tool_response(
         for key, value in values.items()
         if key not in _SENSITIVE_FIELD_NAMES and value is not None
     }
-    contracts = _admin_config_contracts()
-    return contracts.AdminConfigToolResponse(
+    return AdminConfigToolResponse(
         name=name,
         label=label,
         description=description,
@@ -546,9 +535,8 @@ def _tool_response(
 
 
 def _skill_response(skill: Any, *, registry: Any) -> AdminConfigSkillResponse:
-    contracts = _admin_config_contracts()
     prompt_mode = getattr(skill, "prompt_mode", None)
-    return contracts.AdminConfigSkillResponse(
+    return AdminConfigSkillResponse(
         skill_id=str(getattr(skill, "skill_id", "")),
         description=str(getattr(skill, "description", "")),
         enabled=bool(registry.is_skill_enabled(getattr(skill, "skill_id", ""))),

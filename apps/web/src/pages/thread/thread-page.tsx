@@ -90,10 +90,7 @@ export function ThreadPage() {
 	const compactThreadContext = useCompactThreadContext(threadId);
 	const previewThreadContextMutate = previewThreadContext.mutate;
 	useEffect(() => {
-		if (!threadId) {
-			composerSelectionOverridesRef.current = {};
-			return;
-		}
+		void threadId;
 		composerSelectionOverridesRef.current = {};
 	}, [threadId]);
 	useEffect(() => {

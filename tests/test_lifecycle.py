@@ -54,6 +54,10 @@ def test_app_lifespan_leaves_uvicorn_signal_handlers_alone(monkeypatch) -> None:
             return cls()
 
     class FakeRuntime:
+        settings = SimpleNamespace()
+        graph = object()
+        repo = object()
+
         def start_durable_background_worker(self, _chat_service) -> None:
             return None
 
@@ -103,6 +107,10 @@ def test_app_lifespan_closes_run_manager_before_runtime(monkeypatch) -> None:
             events.append("run_manager")
 
     class FakeRuntime:
+        settings = SimpleNamespace()
+        graph = object()
+        repo = object()
+
         def __init__(self):
             self.run_manager = FakeRunManager()
 
@@ -158,6 +166,10 @@ def test_uvicorn_sigterm_stops_isolated_child_process(tmp_path: Path) -> None:
 
 
         class FakeRuntime:
+            settings = None
+            graph = None
+            repo = None
+
             def close(self):
                 Path(sys.argv[2]).write_text("closed", encoding="utf-8")
                 return None
@@ -235,3 +247,56 @@ def test_uvicorn_sigterm_stops_isolated_child_process(tmp_path: Path) -> None:
         if process.poll() is None:
             process.kill()
             process.wait(timeout=5.0)
+
+
+def test_app_lifespan_cleans_up_runtime_on_startup_failure(monkeypatch) -> None:
+    events: list[str] = []
+
+    class FakeSettings:
+        @classmethod
+        def from_env(cls):
+            return cls()
+
+    class FakeRuntime:
+        settings = SimpleNamespace()
+        graph = object()
+        repo = object()
+
+        def close(self) -> None:
+            events.append("runtime_closed")
+
+    async def fail_worker(_runtime, _chat_service) -> None:
+        raise RuntimeError("worker startup boom")
+
+    async def close_async_http_client() -> None:
+        events.append("async_http_closed")
+
+    monkeypatch.setattr(lifespan_module, "Settings", FakeSettings)
+    monkeypatch.setattr(lifespan_module, "validate_jwt_secret_for_environment", lambda _s: None)
+    monkeypatch.setattr(lifespan_module, "create_runtime", lambda _s: FakeRuntime())
+    monkeypatch.setattr(lifespan_module, "ChatService", lambda _ports: object())
+    monkeypatch.setattr(lifespan_module, "_start_durable_background_worker", fail_worker)
+    monkeypatch.setattr(lifespan_module, "close_async_http_client", close_async_http_client)
+    monkeypatch.setattr(lifespan_module, "close_sync_http_client", lambda: None)
+    monkeypatch.setattr(lifespan_module, "shutdown_thread_pool", lambda: None)
+
+    app = SimpleNamespace(state=SimpleNamespace())
+
+    async def run_lifespan() -> None:
+        async with lifespan_module.app_lifespan(app):
+            pass
+
+    try:
+        try:
+            asyncio.run(run_lifespan())
+        except RuntimeError as exc:
+            assert "worker startup boom" in str(exc)
+        else:
+            raise AssertionError("expected startup failure to propagate")
+    finally:
+        reset_shutdown_state()
+
+    assert "runtime_closed" in events
+    assert "async_http_closed" in events
+    assert app.state.runtime is None
+    assert app.state.chat_service is None

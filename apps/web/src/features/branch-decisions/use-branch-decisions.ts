@@ -37,13 +37,18 @@ export function useBranchDecisionActions({
 	const { client } = useFocusAgent();
 	const queryClient = useQueryClient();
 
-	const refresh = async () => {
+	const refresh = async (
+		targetThreadId: string,
+		targetRootThreadId?: string,
+	) => {
 		await Promise.all([
-			queryClient.invalidateQueries({ queryKey: queryKeys.thread(threadId) }),
 			queryClient.invalidateQueries({
-				queryKey: queryKeys.threadBranchDecisions(threadId),
+				queryKey: queryKeys.thread(targetThreadId),
 			}),
-			rootThreadId
+			queryClient.invalidateQueries({
+				queryKey: queryKeys.threadBranchDecisions(targetThreadId),
+			}),
+			targetRootThreadId
 				? queryClient.invalidateQueries({
 						queryKey: queryKeys.branchTrees,
 					})
@@ -52,20 +57,49 @@ export function useBranchDecisionActions({
 	};
 
 	const promote = useMutation({
+		onMutate: (decision: FocusAgentBranchDecisionEvent) => ({
+			targetThreadId: decision.source_thread_id || threadId,
+			targetRootThreadId: decision.root_thread_id || rootThreadId,
+		}),
 		mutationFn: (decision: FocusAgentBranchDecisionEvent) =>
-			client.promoteBranchDecision(threadId, decision.decision_id),
-		onSuccess: refresh,
+			client.promoteBranchDecision(
+				decision.source_thread_id || threadId,
+				decision.decision_id,
+			),
+		onSuccess: (_data, decision, context) =>
+			refresh(
+				context?.targetThreadId ?? decision.source_thread_id ?? threadId,
+				context?.targetRootThreadId ?? decision.root_thread_id ?? rootThreadId,
+			),
 	});
 
 	const dismiss = useMutation({
+		onMutate: ({
+			decision,
+		}: {
+			decision: FocusAgentBranchDecisionEvent;
+			request?: FocusAgentBranchDecisionDismissRequest;
+		}) => ({
+			targetThreadId: decision.source_thread_id || threadId,
+			targetRootThreadId: decision.root_thread_id || rootThreadId,
+		}),
 		mutationFn: ({
 			decision,
 			request,
 		}: {
 			decision: FocusAgentBranchDecisionEvent;
 			request?: FocusAgentBranchDecisionDismissRequest;
-		}) => client.dismissBranchDecision(threadId, decision.decision_id, request),
-		onSuccess: refresh,
+		}) =>
+			client.dismissBranchDecision(
+				decision.source_thread_id || threadId,
+				decision.decision_id,
+				request,
+			),
+		onSuccess: (_data, { decision }, context) =>
+			refresh(
+				context?.targetThreadId ?? decision.source_thread_id ?? threadId,
+				context?.targetRootThreadId ?? decision.root_thread_id ?? rootThreadId,
+			),
 	});
 
 	return { dismiss, promote };
