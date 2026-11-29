@@ -25,16 +25,26 @@ export function useThreadAttention(threadId: string) {
 	} | null>(null);
 	const refetch = query.refetch;
 	const isFetching = query.isFetching;
+	const pendingThreadUpdateRef = useRef(false);
 	useEffect(() => {
 		const previous = previousThreadState.current;
-		previousThreadState.current = { threadId, value: threadState };
-		if (
-			!isFetching &&
+		const hasThreadUpdate = Boolean(
 			previous?.threadId === threadId &&
-			previous.value &&
-			threadState &&
-			previous.value !== threadState
-		) {
+				previous.value &&
+				threadState &&
+				previous.value !== threadState,
+		);
+		previousThreadState.current = { threadId, value: threadState };
+		if (previous?.threadId !== threadId) {
+			pendingThreadUpdateRef.current = false;
+			return;
+		}
+		if (isFetching) {
+			if (hasThreadUpdate) pendingThreadUpdateRef.current = true;
+			return;
+		}
+		if (pendingThreadUpdateRef.current || hasThreadUpdate) {
+			pendingThreadUpdateRef.current = false;
 			void refetch();
 		}
 	}, [isFetching, refetch, threadId, threadState]);

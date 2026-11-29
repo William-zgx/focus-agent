@@ -446,10 +446,15 @@ type ProductivitySource = {
 function safeSourceHref(rawUrl?: string | null): string | null {
 	if (!rawUrl) return null;
 	try {
-		const parsed = new URL(rawUrl);
-		return parsed.protocol === "http:" || parsed.protocol === "https:"
-			? parsed.href
-			: null;
+		const parsed = new URL(rawUrl, window.location.href);
+		if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+			return null;
+		}
+		const hasExplicitScheme = /^[a-z][a-z\d+.-]*:/i.test(rawUrl.trim());
+		if (!hasExplicitScheme && parsed.origin !== window.location.origin) {
+			return null;
+		}
+		return parsed.href;
 	} catch {
 		return null;
 	}
