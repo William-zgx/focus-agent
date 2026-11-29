@@ -61,9 +61,12 @@ def _coerce_int(value: Any) -> int | None:
     if isinstance(value, bool):
         return None
     try:
-        return int(value)
-    except (TypeError, ValueError):
+        coerced = int(value)
+    except (TypeError, ValueError, OverflowError):
         return None
+    if not isinstance(value, (str, bytes, bytearray)) and value != coerced:
+        return None
+    return coerced
 
 
 def _parse_markers(raw: Any) -> list[str] | None:
@@ -96,6 +99,7 @@ def evaluate_memory_layer_observation(observation: Mapping[str, Any]) -> dict[st
         or not isinstance(use, Mapping)
         or not isinstance(expected, Mapping)
         or not (set(expected) & _RECOGNIZED_EXPECTED_KEYS)
+        or set(expected) - _RECOGNIZED_EXPECTED_KEYS
     ):
         return _invalid_observation_report(case_id)
 

@@ -297,7 +297,6 @@ def _importlib_targets(
     module_name = name_arg.value.strip()
     if not module_name:
         return []
-    targets = [module_name]
     if (
         module_name.startswith(".")
         and isinstance(package_arg, ast.Constant)
@@ -305,9 +304,8 @@ def _importlib_targets(
         and package_arg.value.strip()
     ):
         resolved = _resolve_relative_importlib_target(module_name, package_arg.value.strip())
-        if resolved and resolved != module_name:
-            targets.append(resolved)
-    return targets
+        return [resolved or module_name]
+    return [module_name]
 
 
 def _python_imports(path: Path, *, texts: dict[Path, str] | None = None) -> list[tuple[int, str]]:
@@ -336,6 +334,12 @@ def _python_imports(path: Path, *, texts: dict[Path, str] | None = None) -> list
             prefix = "." * node.level
             if node.module:
                 imports.append((node.lineno, prefix + node.module))
+                if node.level == 0 and node.module == "focus_agent":
+                    imports.extend(
+                        (node.lineno, f"{node.module}.{alias.name}")
+                        for alias in node.names
+                        if alias.name != "*"
+                    )
             else:
                 imports.extend(
                     (node.lineno, prefix + alias.name) for alias in node.names if alias.name != "*"
@@ -370,6 +374,12 @@ def _matches_prefix(path: Path, *, root: Path, prefix: str) -> bool:
 
 
 def _violates(import_name: str, forbidden_import: str) -> bool:
+    if (
+        import_name.startswith(".")
+        and not import_name.startswith(("..", "./"))
+        and not forbidden_import.startswith(".")
+    ):
+        return False
     normalized = import_name.lstrip("./")
     normalized_forbidden = forbidden_import.lstrip("./")
     return (
