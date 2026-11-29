@@ -39,18 +39,60 @@ def delete_embedding_artifacts(
     memory_id: str,
     *,
     retrieval_index: object | None = None,
+    expected_fingerprint: str | None = None,
+    purge_stale: bool = False,
 ) -> None:
+    def current_live_fingerprint() -> str | None:
+        if not has_repo_method(repository, "get_record"):
+            return None
+        current = repository.get_record(memory_id)
+        if (
+            current is None
+            or current.status != MemoryStatus.ACTIVE
+            or is_memory_forgotten(current)
+            or is_memory_redacted(current)
+        ):
+            return None
+        return current.fingerprint or memory_fingerprint(current)
+
     errors: list[Exception] = []
     try:
+        deleter = None
         if has_repo_method(repository, "delete_embedding"):
-            repository.delete_embedding(memory_id)
+            deleter = repository.delete_embedding
         elif has_repo_method(repository, "delete_memory_embedding"):
-            repository.delete_memory_embedding(memory_id)
+            deleter = repository.delete_memory_embedding
+        if deleter is not None:
+            kwargs: dict[str, object] = {}
+            if expected_fingerprint is not None and _supports_kwarg(
+                deleter, "expected_fingerprint"
+            ):
+                kwargs["expected_fingerprint"] = expected_fingerprint
+            deleter(memory_id, **kwargs)
     except Exception as exc:  # noqa: BLE001
         errors.append(exc)
     if retrieval_index is not None:
         try:
-            retrieval_index.delete(collection="focus_memory", doc_id=f"memory:{memory_id}")
+            kwargs = {}
+            if (
+                expected_fingerprint is not None
+                and purge_stale
+                and not _supports_kwarg(retrieval_index.delete, "expected_fingerprint")
+            ):
+                raise RuntimeError("retrieval index does not support guarded protected cleanup")
+            if expected_fingerprint is not None and _supports_kwarg(
+                retrieval_index.delete, "expected_fingerprint"
+            ):
+                kwargs["expected_fingerprint"] = expected_fingerprint
+                if _supports_kwarg(retrieval_index.delete, "live_fingerprint"):
+                    kwargs["live_fingerprint"] = current_live_fingerprint
+                    if purge_stale and _supports_kwarg(retrieval_index.delete, "purge_stale"):
+                        kwargs["purge_stale"] = True
+            retrieval_index.delete(
+                collection="focus_memory",
+                doc_id=f"memory:{memory_id}",
+                **kwargs,
+            )
         except Exception as exc:  # noqa: BLE001
             errors.append(exc)
     if errors:
@@ -64,6 +106,8 @@ def _cleanup_embedding_artifacts(
     memory_id: str,
     *,
     retrieval_index: object | None = None,
+    expected_fingerprint: str | None = None,
+    purge_stale: bool = False,
     ignore_errors: bool = False,
 ) -> None:
     try:
@@ -71,6 +115,8 @@ def _cleanup_embedding_artifacts(
             repository,
             memory_id,
             retrieval_index=retrieval_index,
+            expected_fingerprint=expected_fingerprint,
+            purge_stale=purge_stale,
         )
     except Exception:  # noqa: BLE001
         if not ignore_errors:
@@ -96,6 +142,8 @@ def handle_embedding_status_rejected(
             repository,
             record.memory_id,
             retrieval_index=retrieval_index,
+            expected_fingerprint=record.fingerprint or memory_fingerprint(record),
+            purge_stale=True,
             ignore_errors=ignore_cleanup_errors,
         )
         return
@@ -143,6 +191,8 @@ def update_memory_embedding_status(
                 repository,
                 record.memory_id,
                 retrieval_index=retrieval_index,
+                expected_fingerprint=record.fingerprint or memory_fingerprint(record),
+                purge_stale=True,
                 ignore_errors=ignore_cleanup_errors,
             )
             return False
@@ -154,6 +204,8 @@ def update_memory_embedding_status(
             repository,
             record.memory_id,
             retrieval_index=retrieval_index,
+            expected_fingerprint=record.fingerprint or memory_fingerprint(record),
+            purge_stale=True,
             ignore_errors=ignore_cleanup_errors,
         )
         return False

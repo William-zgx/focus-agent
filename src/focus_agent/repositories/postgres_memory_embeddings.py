@@ -472,14 +472,55 @@ class PostgresMemoryEmbeddingMixin:
             rows = cur.fetchall()
         return [embedding_metadata_from_row(row) for row in rows]
 
-    def delete_embedding(self, memory_id: str) -> bool:
+    def delete_embedding(self, memory_id: str, *, expected_fingerprint: str | None = None) -> bool:
         with self._cursor(dict_row=True) as cur:
-            cur.execute("DELETE FROM focus_memory_embeddings WHERE memory_id = %s", (memory_id,))
+            if expected_fingerprint is None:
+                cur.execute(
+                    "DELETE FROM focus_memory_embeddings WHERE memory_id = %s", (memory_id,)
+                )
+                rowcount = cur.rowcount
+                return rowcount > 0
+
+            cur.execute(
+                """
+                    SELECT fingerprint, status, deleted_at, data_json,
+                        EXISTS (
+                            SELECT 1
+                            FROM focus_memory_tombstones
+                            WHERE memory_id = focus_memories.memory_id
+                        ) AS tombstoned
+                    FROM focus_memories
+                    WHERE memory_id = %(memory_id)s
+                    FOR UPDATE
+                    """,
+                {"memory_id": memory_id},
+            )
+            parent = cur.fetchone()
+            parent_data = decode_json(parent.get("data_json") or {}) if parent else {}
+            parent_redacted = any(
+                str(tag).casefold() == "redacted" for tag in parent_data.get("tags") or []
+            )
+            if (
+                parent is not None
+                and parent["status"] != "forgotten"
+                and parent["deleted_at"] is None
+                and not parent["tombstoned"]
+                and not parent_redacted
+                and parent["fingerprint"]
+                and parent["fingerprint"] != expected_fingerprint
+            ):
+                return False
+            cur.execute(
+                "DELETE FROM focus_memory_embeddings WHERE memory_id = %(memory_id)s",
+                {"memory_id": memory_id},
+            )
             rowcount = cur.rowcount
         return rowcount > 0
 
-    def delete_memory_embedding(self, memory_id: str) -> bool:
-        return self.delete_embedding(memory_id)
+    def delete_memory_embedding(
+        self, memory_id: str, *, expected_fingerprint: str | None = None
+    ) -> bool:
+        return self.delete_embedding(memory_id, expected_fingerprint=expected_fingerprint)
 
 
 __all__ = ["PostgresMemoryEmbeddingMixin"]
