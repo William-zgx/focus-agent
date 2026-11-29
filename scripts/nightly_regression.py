@@ -320,11 +320,12 @@ def build_nightly_report(
     )
     if candidate_jsonl is None and candidate_review_jsonl is not None:
         candidate_inputs = list(candidate_review_jsonl)
-    candidate_review_inputs = (
-        list(candidate_review_jsonl)
-        if candidate_review_jsonl is not None
-        else list(candidate_inputs)
-    )
+    candidate_review_inputs = [
+        _resolve(path, root=active_root)
+        for path in (
+            candidate_review_jsonl if candidate_review_jsonl is not None else candidate_inputs
+        )
+    ]
     reviewed_inputs = (
         _existing_default_artifacts(DEFAULT_REVIEWED_JSONL, root=active_root)
         if candidate_reviewed_jsonl is None

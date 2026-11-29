@@ -192,6 +192,48 @@ def test_nightly_report_aggregates_memory_replay_alerts_and_review(tmp_path: Pat
     }
 
 
+def test_nightly_report_resolves_review_candidates_from_custom_root(tmp_path: Path) -> None:
+    root = tmp_path / "custom-root"
+    root.mkdir()
+    memory_eval, memory_trend = _write_passing_memory_artifacts(root)
+    candidates = root / "reviews" / "candidates.jsonl"
+    candidates.parent.mkdir()
+    _write_jsonl(
+        candidates,
+        [
+            {
+                "id": "mc_candidate_custom_root",
+                "tags": ["memory_context", "candidate_import"],
+                "input": {"rendered_context": "Use Postgres.", "answer": "Use Postgres."},
+                "expected": {"required_facts": ["Postgres"]},
+            }
+        ],
+    )
+    common = {
+        "memory_eval_json": memory_eval,
+        "memory_trend_json": memory_trend,
+        "replay_json": [],
+        "alert_json": [],
+        "candidate_reviewed_jsonl": [],
+        "candidate_promoted_jsonl": [],
+        "history_dir": None,
+        "root": root,
+    }
+
+    relative_report = nightly_regression.build_nightly_report(
+        candidate_review_jsonl=[Path("reviews/candidates.jsonl")],
+        **common,
+    )
+    absolute_report = nightly_regression.build_nightly_report(
+        candidate_review_jsonl=[candidates],
+        **common,
+    )
+
+    for report in (relative_report, absolute_report):
+        assert report["memory_review"]["queue"]["records"] == 1
+        assert report["candidate_outputs"]["review_sources"] == [str(candidates)]
+
+
 def test_nightly_cli_writes_report_without_golden_mutation(tmp_path: Path, capsys) -> None:
     report_json = tmp_path / "nightly.json"
     memory_eval, memory_trend = _write_passing_memory_artifacts(tmp_path)

@@ -457,3 +457,33 @@ def test_memory_layer_evaluator_fails_closed_on_unknown_keys_strings_and_empty_m
         report = evaluate_memory_layer_observation(malformed)
         assert report["passed"] is False, malformed
         assert "invalid_observation" in report["layer_failures"]["write"], malformed
+
+
+def test_memory_layer_evaluator_rejects_unknown_expected_keys_beside_valid_keys() -> None:
+    report = evaluate_memory_layer_observation(
+        {
+            "case_id": "unknown-expected-key",
+            "write": {"records": []},
+            "retrieval": {"selected_memory_ids": []},
+            "use": {"prompt": "", "scoped_prompt": ""},
+            "expected": {"active_record_count": 0, "unrecognized_key": []},
+        }
+    )
+
+    assert report["passed"] is False
+    assert "invalid_observation" in report["layer_failures"]["write"]
+
+
+def test_memory_layer_evaluator_rejects_fractional_active_record_count() -> None:
+    report = evaluate_memory_layer_observation(
+        {
+            "case_id": "fractional-active-count",
+            "write": {"records": []},
+            "retrieval": {"selected_memory_ids": []},
+            "use": {"prompt": "", "scoped_prompt": ""},
+            "expected": {"active_record_count": 0.5},
+        }
+    )
+
+    assert report["passed"] is False
+    assert "invalid_observation" in report["layer_failures"]["write"]

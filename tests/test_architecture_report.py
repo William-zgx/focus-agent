@@ -334,9 +334,11 @@ def test_architecture_report_catches_relative_bare_imports_importlib_and_service
         "src/focus_agent/services/dynamic_import_module.py",
     }
     assert issues_by_path["src/focus_agent/services/chat/bare_relative.py"]["import_name"] == (
-        ".service"
+        "focus_agent.services.chat.service"
     )
-    assert issues_by_path["src/focus_agent/services/relative_api.py"]["import_name"] == "..api"
+    assert issues_by_path["src/focus_agent/services/relative_api.py"]["import_name"] == (
+        "focus_agent.api"
+    )
     assert (
         issues_by_path["src/focus_agent/services/dynamic_importlib.py"]["import_name"]
         == "focus_agent.api.contract_models.admin_config"
@@ -345,3 +347,81 @@ def test_architecture_report_catches_relative_bare_imports_importlib_and_service
         issues_by_path["src/focus_agent/services/dynamic_import_module.py"]["import_name"]
         == "focus_agent.api.contracts"
     )
+
+
+def test_architecture_report_catches_api_imported_from_focus_agent(tmp_path: Path) -> None:
+    _write(tmp_path / "src/focus_agent/services/from_import.py", "from focus_agent import api\n")
+    _write(tmp_path / "src/focus_agent/services/relative_api.py", "from .. import api\n")
+
+    report = architecture_report.build_architecture_report(
+        root=tmp_path,
+        scan_paths=["src/focus_agent"],
+    )
+
+    issues_by_path = {item["path"]: item for item in report["import_boundary_issues"]}
+    assert set(issues_by_path) == {
+        "src/focus_agent/services/from_import.py",
+        "src/focus_agent/services/relative_api.py",
+    }
+    assert issues_by_path["src/focus_agent/services/from_import.py"]["import_name"] == (
+        "focus_agent.api"
+    )
+    assert issues_by_path["src/focus_agent/services/relative_api.py"]["import_name"] == (
+        "focus_agent.api"
+    )
+
+
+def test_architecture_report_allows_same_package_relative_api_imports(tmp_path: Path) -> None:
+    _write(tmp_path / "src/focus_agent/core/static_api.py", "from . import api\n")
+    _write(
+        tmp_path / "src/focus_agent/core/dynamic_api.py",
+        "import importlib\napi = importlib.import_module('.api', package='focus_agent.core')\n",
+    )
+
+    report = architecture_report.build_architecture_report(
+        root=tmp_path,
+        scan_paths=["src/focus_agent"],
+    )
+
+    assert report["import_boundary_issues"] == []
+
+
+def test_architecture_report_handles_absolute_python_scan_outside_root(tmp_path: Path) -> None:
+    root = tmp_path / "repo"
+    root.mkdir()
+    outside = tmp_path / "outside.py"
+    _write(outside, "from . import api\n")
+
+    report = architecture_report.build_architecture_report(root=root, scan_paths=[outside])
+
+    assert report["summary"]["scanned_file_count"] == 1
+    assert report["import_boundary_issues"] == []
+
+
+def test_architecture_report_resolves_static_relative_imports_from_importing_package(
+    tmp_path: Path,
+) -> None:
+    allowed_path = tmp_path / "src/focus_agent/core/context/example.py"
+    rejected_path = tmp_path / "src/focus_agent/core/context/top_level_api.py"
+    _write(allowed_path, "from .. import api\n")
+    _write(rejected_path, "from ...api import contracts\n")
+
+    assert architecture_report._python_imports(allowed_path, root=tmp_path) == [
+        (1, "focus_agent.core.api")
+    ]
+
+    report = architecture_report.build_architecture_report(
+        root=tmp_path,
+        scan_paths=["src/focus_agent"],
+    )
+
+    assert report["import_boundary_issues"] == [
+        {
+            "forbidden_import": "focus_agent.api",
+            "import_name": "focus_agent.api",
+            "line": 1,
+            "path": "src/focus_agent/core/context/top_level_api.py",
+            "reason": "core domain code must not depend on API, service, or repository adapters",
+            "source_prefix": "src/focus_agent/core",
+        }
+    ]

@@ -257,7 +257,7 @@ def collect_line_count_top(
     return sorted(items, key=lambda item: (-item["lines"], item["path"]))[:limit]
 
 
-def _resolve_relative_importlib_target(module_name: str, package: str) -> str | None:
+def _resolve_relative_import_target(module_name: str, package: str) -> str | None:
     level = len(module_name) - len(module_name.lstrip("."))
     remainder = module_name[level:]
     parts = [part for part in package.split(".") if part]
@@ -297,25 +297,37 @@ def _importlib_targets(
     module_name = name_arg.value.strip()
     if not module_name:
         return []
-    targets = [module_name]
     if (
         module_name.startswith(".")
         and isinstance(package_arg, ast.Constant)
         and isinstance(package_arg.value, str)
         and package_arg.value.strip()
     ):
-        resolved = _resolve_relative_importlib_target(module_name, package_arg.value.strip())
-        if resolved and resolved != module_name:
-            targets.append(resolved)
-    return targets
+        resolved = _resolve_relative_import_target(module_name, package_arg.value.strip())
+        return [resolved or module_name]
+    return [module_name]
 
 
-def _python_imports(path: Path, *, texts: dict[Path, str] | None = None) -> list[tuple[int, str]]:
+def _python_package(path: Path, *, root: Path) -> str:
+    try:
+        relative = path.relative_to(root)
+    except ValueError:
+        return ""
+    parts = list(relative.parent.parts)
+    if parts[:1] == ["src"]:
+        parts.pop(0)
+    return ".".join(parts)
+
+
+def _python_imports(
+    path: Path, *, root: Path, texts: dict[Path, str] | None = None
+) -> list[tuple[int, str]]:
     try:
         tree = ast.parse(_source_text(path, texts=texts))
     except SyntaxError as exc:
         return [(exc.lineno or 1, "<syntax-error>")]
     nodes = list(ast.walk(tree))
+    package = _python_package(path, root=root)
     importlib_aliases: set[str] = set()
     import_module_aliases: set[str] = set()
     for node in nodes:
@@ -333,13 +345,24 @@ def _python_imports(path: Path, *, texts: dict[Path, str] | None = None) -> list
         if isinstance(node, ast.Import):
             imports.extend((node.lineno, alias.name) for alias in node.names)
         elif isinstance(node, ast.ImportFrom):
-            prefix = "." * node.level
-            if node.module:
-                imports.append((node.lineno, prefix + node.module))
-            else:
-                imports.extend(
-                    (node.lineno, prefix + alias.name) for alias in node.names if alias.name != "*"
+            if node.level:
+                imported_names = (
+                    (node.module,)
+                    if node.module
+                    else tuple(alias.name for alias in node.names if alias.name != "*")
                 )
+                for imported_name in imported_names:
+                    relative_name = "." * node.level + imported_name
+                    resolved = _resolve_relative_import_target(relative_name, package)
+                    imports.append((node.lineno, resolved or relative_name))
+            elif node.module:
+                imports.append((node.lineno, node.module))
+                if node.module == "focus_agent":
+                    imports.extend(
+                        (node.lineno, f"{node.module}.{alias.name}")
+                        for alias in node.names
+                        if alias.name != "*"
+                    )
         elif isinstance(node, ast.Call):
             for target in _importlib_targets(
                 node,
@@ -370,6 +393,12 @@ def _matches_prefix(path: Path, *, root: Path, prefix: str) -> bool:
 
 
 def _violates(import_name: str, forbidden_import: str) -> bool:
+    if (
+        import_name.startswith(".")
+        and not import_name.startswith(("..", "./"))
+        and not forbidden_import.startswith(".")
+    ):
+        return False
     normalized = import_name.lstrip("./")
     normalized_forbidden = forbidden_import.lstrip("./")
     return (
@@ -384,7 +413,7 @@ def _boundary_issues_for_file(
 ) -> list[dict[str, Any]]:
     rules = PYTHON_IMPORT_RULES if path.suffix == ".py" else TEXT_IMPORT_RULES
     imports = (
-        _python_imports(path, texts=texts)
+        _python_imports(path, root=root, texts=texts)
         if path.suffix == ".py"
         else _text_imports(path, texts=texts)
     )
