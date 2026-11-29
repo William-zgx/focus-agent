@@ -122,7 +122,7 @@ def test_financial_analyzer_handles_none_and_zero_metrics():
     assert summary["dupont"]["driver"] == "ROE驱动因素较为均衡"
 
 
-def test_valuation_calculator_pe_ttm_fallback_none_capex_and_r_le_tg():
+def test_valuation_calculator_pe_ttm_fallback_valid_capex_and_r_le_tg():
     module = _load_script("china_stock_valuation_calculator", "valuation_calculator.py")
     calculator = module.ValuationCalculator(
         {
@@ -139,7 +139,7 @@ def test_valuation_calculator_pe_ttm_fallback_none_capex_and_r_le_tg():
                 "cash_flow": [
                     {
                         "经营活动产生的现金流量净额": 1000.0,
-                        "购建固定资产、无形资产和其他长期资产支付的现金": None,
+                        "购建固定资产、无形资产和其他长期资产支付的现金": 200.0,
                     }
                 ]
             },
@@ -154,13 +154,76 @@ def test_valuation_calculator_pe_ttm_fallback_none_capex_and_r_le_tg():
 
     dcf = calculator.dcf_valuation(discount_rate=10, terminal_growth=3)
     assert "error" not in dcf
-    assert dcf["calculation"]["当前年化FCF"] == 1000.0
+    assert "warnings" not in dcf
+    assert dcf["calculation"]["当前年化FCF"] == 800.0
     assert dcf["calculation"]["预计增长率"] == 0.0
     assert dcf["per_share_value"] is not None
 
     invalid_dcf = calculator.dcf_valuation(discount_rate=3, terminal_growth=3)
     assert "error" in invalid_dcf
     assert invalid_dcf["intrinsic_value"] is None
+
+
+def test_valuation_calculator_skips_periods_with_unusable_capex():
+    module = _load_script("china_stock_valuation_calculator", "valuation_calculator.py")
+    calculator = module.ValuationCalculator(
+        {
+            "financial_indicators": [{"净利润增长率": 0.0}],
+            "financial_data": {
+                "cash_flow": [
+                    {
+                        "经营活动产生的现金流量净额": 1000.0,
+                        "购建固定资产、无形资产和其他长期资产支付的现金": 200.0,
+                    },
+                    {
+                        "经营活动产生的现金流量净额": 1000.0,
+                        "购建固定资产、无形资产和其他长期资产支付的现金": None,
+                    },
+                    {
+                        "经营活动产生的现金流量净额": 2000.0,
+                        "购建固定资产、无形资产和其他长期资产支付的现金": "invalid",
+                    },
+                ]
+            },
+        }
+    )
+
+    dcf = calculator.dcf_valuation(discount_rate=10, terminal_growth=3)
+
+    assert "error" not in dcf
+    assert dcf["calculation"]["当前年化FCF"] == 800.0
+    assert dcf["warnings"] == ["已跳过 2 个现金流期间：经营现金流或资本开支缺失或无法解析"]
+
+
+def test_valuation_calculator_rejects_data_without_usable_ocf_and_capex():
+    module = _load_script("china_stock_valuation_calculator", "valuation_calculator.py")
+    calculator = module.ValuationCalculator(
+        {
+            "financial_data": {
+                "cash_flow": [
+                    {
+                        "经营活动产生的现金流量净额": 1000.0,
+                        "购建固定资产、无形资产和其他长期资产支付的现金": None,
+                    },
+                    {
+                        "经营活动产生的现金流量净额": 2000.0,
+                        "购建固定资产、无形资产和其他长期资产支付的现金": "invalid",
+                    },
+                    {
+                        "经营活动产生的现金流量净额": None,
+                        "购建固定资产、无形资产和其他长期资产支付的现金": 100.0,
+                    },
+                ]
+            }
+        }
+    )
+
+    dcf = calculator.dcf_valuation(discount_rate=10, terminal_growth=3)
+
+    assert dcf["error"] == "现金流数据不足：无同时具有有效经营现金流和资本开支的期间"
+    assert dcf["intrinsic_value"] is None
+    assert dcf["per_share_value"] is None
+    assert "当前年化FCF" not in dcf["calculation"]
 
 
 def test_stock_screener_roe_scoring_range_filter_and_dividend_filter(monkeypatch):

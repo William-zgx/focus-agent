@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import stat
 from pathlib import Path
 
 import pytest
@@ -96,6 +97,24 @@ def test_local_env_update_keeps_atomic_replace_and_existing_content(
     assert source_path.name.startswith(f".{path.name}.")
     assert source_path.name.endswith(".tmp")
     assert not source_path.exists()
+
+
+def test_write_text_atomic_preserves_existing_permissions(tmp_path: Path) -> None:
+    path = tmp_path / "local.env"
+    path.write_text("KEY=old\n", encoding="utf-8")
+    path.chmod(0o640)
+
+    admin_config_io._write_text_atomic(path, "KEY=new\n")
+
+    assert stat.S_IMODE(path.stat().st_mode) == 0o640
+
+
+def test_write_text_atomic_uses_restrictive_permissions_for_new_file(tmp_path: Path) -> None:
+    path = tmp_path / "config" / "local.env"
+
+    admin_config_io._write_text_atomic(path, "KEY=value\n")
+
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
 
 
 def test_write_text_atomic_cleans_up_temp_file_on_replace_error(
